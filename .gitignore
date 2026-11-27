@@ -1,0 +1,8 @@
+/build*/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.user
+__pycache__/
+*.pyc

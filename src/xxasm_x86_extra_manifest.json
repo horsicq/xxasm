@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "native_supplements": [
+    {
+      "mnemonic": "loadall286",
+      "encoding": "0F 05",
+      "cpu": "80286",
+      "reference": "cdisasm/src/x86/x86_decoder.c"
+    },
+    {
+      "mnemonic": "loadall",
+      "encoding": "0F 07",
+      "cpu": "80386",
+      "reference": "cdisasm/src/x86/x86_decoder.c"
+    },
+    {
+      "mnemonic": "vmgexit",
+      "encoding": "F3 0F 01 D9",
+      "cpu": "SEV_ES capability",
+      "reference": "cdisasm/src/x86/x86_decoder.c"
+    }
+  ],
+  "native_catalog_aliases": {
+    "prefetch": "PREFETCH_EXCLUSIVE (0F 0D /0)"
+  },
+  "source": "cdisasm/src/x86/generated/cdisasm_x86_isa_decode.inc",
+  "native_catalog_overrides": [
+    {
+      "mnemonic": "rep_montmul",
+      "mode": 64,
+      "encoding": "F3 0F A6 C0",
+      "reason": "Native reference uses fixed implicit legacy addressing without an address-size prefix.",
+      "reference": "cdisasm/src/x86/x86_decoder.c"
+    }
+  ],
+  "native_source_sha256": {
+    "src/x86/x86_decoder.c": "4943ba60d621afad7ccb6ee067034389433a009ba26f5e043669fecb0fcf5ead",
+    "src/x86/x86_generated_decoder.c": "db07273cb95d0bf2c6042280487a5f6835e0c15c06b5bfd0421c90e690f8edcf"
+  },
+  "source_sha256": "9de8c4893dd39ddf695fb9432a3c409bca4bf7096feb72197e1106326110c9d4",
+  "generated_sha256": "5a911b7e44359b39056ec1c622bcd686b33e87d61f154af20e5956f0868072c7",
+  "descriptors": 10994,
+  "iforms": 9001,
+  "operands": 26559,
+  "predicates": 67022,
+  "encoding_spaces": {
+    "legacy": 2229,
+    "vex": 1718,
+    "evex": 6851,
+    "xop": 196
+  },
+  "operand_kinds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "operand_sources": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "immediate_recipes": [
+    0,
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+  ]
+}

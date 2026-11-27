@@ -1,0 +1,360 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(xxasm VERSION 0.7.0
+    DESCRIPTION "Pure C flat-binary x86, ARM, MIPS, M68K, PowerPC and SPU assembler"
+    LANGUAGES C)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(_xxasm_top_level OFF)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(_xxasm_top_level ON)
+endif()
+
+option(BUILD_SHARED_LIBS "Build xxasm as a shared library" OFF)
+option(XXASM_BUILD_CLI "Build the xxasm command-line assembler" ON)
+option(XXASM_BUILD_SAMPLES "Build the xxasm API sample programs" ${_xxasm_top_level})
+# Regression tests live in the development tree only (not in published copies).
+set(_xxasm_tests_default OFF)
+if(_xxasm_top_level AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xxasm.c")
+    set(_xxasm_tests_default ON)
+endif()
+option(XXASM_BUILD_TESTS "Build xxasm regression tests" ${_xxasm_tests_default})
+option(XXASM_BUILD_CATALOG_TESTS "Build the extended reference-catalog audit tool" OFF)
+option(XXASM_BUILD_PRIVATE_TESTS
+    "Build local private corpus tests when private_tests is present" OFF)
+option(XXASM_INSTALL "Install xxasm and its CMake package" ${_xxasm_top_level})
+option(XXASM_USE_EXTRA_OPCODES "Enable the additional xxasm opcode encoders" ON)
+option(XXASM_ENABLE_MIPS "Build the MIPS assembler backend (requires cdisasm MIPS)" ON)
+option(XXASM_ENABLE_M68K "Build the Motorola 68000-family assembler backend (requires cdisasm M68K)" ON)
+option(XXASM_ENABLE_PPC "Build the PowerPC assembler backend (requires cdisasm PPC)" ON)
+option(XXASM_ENABLE_SPU "Build the separate SPU assembler backend (requires cdisasm SPU)" ON)
+option(XXASM_BUILD_PACKAGE_TESTS "Run installed SPU package variant tests" ${_xxasm_tests_default})
+option(XXASM_USE_SYSTEM_CDISASM "Find an installed cdisasm package" OFF)
+option(XXASM_USE_SYSTEM_XXFCLIB "Find an installed xxfclib package" OFF)
+option(XXASM_XXFCLIB_RUNTIME_ONLY
+    "Build only the original xxfclib I/O and memory runtime sources" ON)
+# Dependency checkouts: a sibling directory (the _mylibs tree, or dep/ when
+# xxasm is itself a submodule), else this checkout's own dep/ submodules.
+foreach(_xxasm_dependency cdisasm xxfclib)
+    set(_xxasm_dependency_dir "${CMAKE_CURRENT_SOURCE_DIR}/../${_xxasm_dependency}")
+    if(NOT EXISTS "${_xxasm_dependency_dir}/CMakeLists.txt" AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/dep/${_xxasm_dependency}/CMakeLists.txt")
+        set(_xxasm_dependency_dir "${CMAKE_CURRENT_SOURCE_DIR}/dep/${_xxasm_dependency}")
+    endif()
+    string(TOUPPER "${_xxasm_dependency}" _xxasm_dependency_upper)
+    set(XXASM_${_xxasm_dependency_upper}_SOURCE_DIR "${_xxasm_dependency_dir}"
+        CACHE PATH "${_xxasm_dependency} source directory")
+endforeach()
+unset(_xxasm_dependency)
+unset(_xxasm_dependency_dir)
+unset(_xxasm_dependency_upper)
+
+if(XXASM_USE_EXTRA_OPCODES)
+    set(XXASM_CONFIG_EXTRA_OPCODES 1)
+else()
+    set(XXASM_CONFIG_EXTRA_OPCODES 0)
+endif()
+if(XXASM_ENABLE_MIPS)
+    set(XXASM_CONFIG_ENABLE_MIPS 1)
+else()
+    set(XXASM_CONFIG_ENABLE_MIPS 0)
+endif()
+if(XXASM_ENABLE_M68K)
+    set(XXASM_CONFIG_ENABLE_M68K 1)
+else()
+    set(XXASM_CONFIG_ENABLE_M68K 0)
+endif()
+if(XXASM_ENABLE_PPC)
+    set(XXASM_CONFIG_ENABLE_PPC 1)
+else()
+    set(XXASM_CONFIG_ENABLE_PPC 0)
+endif()
+if(XXASM_ENABLE_SPU)
+    set(XXASM_CONFIG_ENABLE_SPU 1)
+else()
+    set(XXASM_CONFIG_ENABLE_SPU 0)
+endif()
+if(BUILD_SHARED_LIBS)
+    set(XXASM_CONFIG_SHARED 1)
+else()
+    set(XXASM_CONFIG_SHARED 0)
+endif()
+# Register our install guard before dependency install rules can write files.
+if(XXASM_INSTALL)
+    configure_file(cmake/xxasm-variant.txt.in "${CMAKE_CURRENT_BINARY_DIR}/xxasm-variant.txt" @ONLY)
+    configure_file(cmake/xxasm_install_variant.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/xxasm_install_variant.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/xxasm_install_variant.cmake")
+endif()
+configure_file(cmake/xxasm_config.h.in
+    "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h" @ONLY)
+
+include(cmake/Dependencies.cmake)
+
+add_library(xxasm
+    include/xxasm/xxasm.h
+    "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h"
+    src/xxasm_internal.h
+    src/xxasm.c
+    src/xxasm_x86.c
+    src/xxasm_arm.c
+    src/xxasm_mips.c
+    src/xxasm_m68k.c
+    src/xxasm_ppc.c
+    src/xxasm_spu.c)
+if(XXASM_ENABLE_MIPS)
+    target_sources(xxasm PRIVATE src/xxasm_mips_forms.inc)
+endif()
+add_library(xxasm::xxasm ALIAS xxasm)
+if(XXASM_ENABLE_SPU)
+    add_library(xxasm_spu INTERFACE)
+    add_library(xxasm::xxasm_spu ALIAS xxasm_spu)
+    target_link_libraries(xxasm_spu INTERFACE xxasm)
+endif()
+if(XXASM_USE_EXTRA_OPCODES)
+    target_sources(xxasm PRIVATE src/xxasm_x86_extra.c
+        src/xxasm_x86_extra_tables.inc
+        src/xxasm_x86_string.inc
+        src/xxasm_arm_extra.c
+        src/xxasm_arm_sve.inc
+        src/xxasm_arm_native.inc
+        src/xxasm_arm_scalar.inc
+        src/xxasm_decimal.inc
+        src/xxasm_arm_extra_generated.inc
+        src/xxasm_arm_extra_transforms.inc
+        src/xxasm_arm_extra_sysregs.inc)
+endif()
+target_compile_features(xxasm PUBLIC c_std_11)
+set_target_properties(xxasm PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO
+    VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}
+    POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(xxasm PRIVATE XXASM_BUILDING_LIBRARY)
+if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(xxasm PUBLIC XXASM_STATIC)
+endif()
+target_include_directories(xxasm
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE src)
+# The public API uses cdisasm CPU IDs and xx_io_device, so their includes and
+# static/import definitions must propagate to every library consumer.
+target_link_libraries(xxasm PUBLIC cdisasm::cdisasm
+    $<BUILD_INTERFACE:xxfclib::xxfclib>)
+if(_xxasm_bundled_xxfclib_runtime)
+    target_link_libraries(xxasm PUBLIC
+        $<INSTALL_INTERFACE:xxasm::xxfclib_runtime>)
+else()
+    target_link_libraries(xxasm PUBLIC
+        $<INSTALL_INTERFACE:xxfclib::xxfclib>)
+endif()
+if(MSVC)
+    target_compile_options(xxasm PRIVATE /W4 /utf-8)
+    target_compile_definitions(xxasm PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(xxasm PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(XXASM_BUILD_CLI)
+    add_executable(xxasm_cli tools/xxasm_cli.c)
+    target_compile_features(xxasm_cli PRIVATE c_std_11)
+    # A distinct import-library path lets MSBuild track xxasm.lib as an input.
+    set_target_properties(xxasm_cli PROPERTIES
+        OUTPUT_NAME xxasm ARCHIVE_OUTPUT_NAME xxasm_cli
+        C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    target_link_libraries(xxasm_cli PRIVATE xxasm::xxasm)
+endif()
+
+if(XXASM_BUILD_SAMPLES)
+    add_subdirectory(samples)
+endif()
+
+if(XXASM_BUILD_TESTS)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xxasm.c")
+        message(FATAL_ERROR "XXASM_BUILD_TESTS is ON but tests/ is absent from this checkout")
+    endif()
+    enable_testing()
+    add_executable(xxasm_tests
+        tests/test_xxasm.c
+        tests/x86_vectors.inc
+        tests/arm_vectors.inc)
+    target_sources(xxasm_tests PRIVATE tests/extra_vectors.inc
+        tests/extra_arm_regression.inc tests/extra_x86_regression.inc
+        tests/extra_arm_native.inc tests/extra_arm_scalar.inc
+        tests/extra_arm_llvm.inc)
+    target_compile_features(xxasm_tests PRIVATE c_std_11)
+    target_link_libraries(xxasm_tests PRIVATE xxasm::xxasm)
+    add_test(NAME xxasm_tests COMMAND xxasm_tests)
+    if(XXASM_ENABLE_SPU)
+        add_executable(xxasm_spu_tests tests/test_spu.c)
+        target_compile_features(xxasm_spu_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_spu_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_spu_tests COMMAND xxasm_spu_tests)
+        set_tests_properties(xxasm_spu_tests PROPERTIES LABELS spu)
+        if((DEFINED cdisasm_USE_DISASM_FORMAT AND cdisasm_USE_DISASM_FORMAT)
+                OR (NOT DEFINED cdisasm_USE_DISASM_FORMAT AND USE_DISASM_FORMAT))
+            add_executable(xxasm_spu_catalog_tests tests/test_spu_catalog.c)
+            target_compile_features(xxasm_spu_catalog_tests PRIVATE c_std_11)
+            target_link_libraries(xxasm_spu_catalog_tests PRIVATE xxasm::xxasm)
+            add_test(NAME xxasm_spu_catalog_audit COMMAND xxasm_spu_catalog_tests)
+            set_tests_properties(xxasm_spu_catalog_audit PROPERTIES LABELS spu)
+        endif()
+    endif()
+    if(XXASM_ENABLE_PPC)
+        add_executable(xxasm_ppc_tests tests/test_ppc.c tests/ppc_vectors.inc)
+        target_compile_features(xxasm_ppc_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_ppc_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ppc_tests COMMAND xxasm_ppc_tests)
+        add_executable(xxasm_ppc_vle_tests tests/test_ppc_vle.c)
+        target_compile_features(xxasm_ppc_vle_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_ppc_vle_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ppc_vle_tests COMMAND xxasm_ppc_vle_tests)
+        add_executable(xxasm_ppc_qpx_tests tests/test_ppc_qpx.c)
+        target_compile_features(xxasm_ppc_qpx_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_ppc_qpx_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ppc_qpx_tests COMMAND xxasm_ppc_qpx_tests)
+        add_executable(xxasm_ppc_catalog_tests tests/test_ppc_catalog.c)
+        target_compile_features(xxasm_ppc_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_ppc_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ppc_catalog_audit COMMAND xxasm_ppc_catalog_tests)
+        foreach(_ppc_suite IN ITEMS modern system atomic vle_job7 a2_job7 embedded_job7 server_job10 vsx_alias_job10 sprs_job11 sprs_job12 4xx_job12 sprs_job13 sync_e_job13 apu_job13 a2_job14 sprs_job14 power_job15 sprs_job15 power_alias_job15)
+            add_executable(xxasm_ppc_${_ppc_suite}_tests tests/test_ppc_${_ppc_suite}.c)
+            target_compile_features(xxasm_ppc_${_ppc_suite}_tests PRIVATE c_std_11)
+            target_link_libraries(xxasm_ppc_${_ppc_suite}_tests PRIVATE xxasm::xxasm)
+            add_test(NAME xxasm_ppc_${_ppc_suite}_tests COMMAND xxasm_ppc_${_ppc_suite}_tests)
+        endforeach()
+    endif()
+    if(XXASM_ENABLE_M68K)
+        add_executable(xxasm_m68k_tests tests/test_m68k.c tests/m68k_vectors.inc tests/m68k_gnu_vectors.inc)
+        target_compile_features(xxasm_m68k_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_m68k_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_m68k_tests COMMAND xxasm_m68k_tests)
+        # Round trip of every cdisasm M68K form: fails on wrong encodings.
+        add_executable(xxasm_m68k_catalog_tests tests/test_m68k_catalog.c)
+        target_compile_features(xxasm_m68k_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_m68k_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_m68k_catalog_audit COMMAND xxasm_m68k_catalog_tests)
+    endif()
+    if(XXASM_ENABLE_MIPS)
+        add_executable(xxasm_mips_tests tests/test_mips.c tests/mips_vectors.inc tests/mips_gnu_vectors.inc)
+        target_compile_features(xxasm_mips_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_mips_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_mips_tests COMMAND xxasm_mips_tests)
+        # Catalog audit: fails on wrong encodings; gaps are reported only.
+        add_executable(xxasm_mips_catalog_tests tests/test_mips_catalog.c)
+        target_compile_features(xxasm_mips_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_mips_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_mips_catalog_audit COMMAND xxasm_mips_catalog_tests --allow-gaps)
+        # Robustness: another operand stream with twice the samples (about a
+        # minute; `ctest -LE slow` skips it).
+        add_test(NAME xxasm_mips_catalog_robustness COMMAND xxasm_mips_catalog_tests --allow-gaps --seed 7 --samples 12)
+        set_tests_properties(xxasm_mips_catalog_robustness PROPERTIES LABELS slow)
+        # The generated catalog must match the sibling cdisasm tables.
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND AND
+           EXISTS "${XXASM_CDISASM_SOURCE_DIR}/tools/data/mips/llvm_instruction_inventory.json")
+            add_test(NAME xxasm_mips_forms_current
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_mips_forms.py"
+                    --check --cdisasm "${XXASM_CDISASM_SOURCE_DIR}")
+        endif()
+    endif()
+endif()
+
+if(XXASM_BUILD_TESTS AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME xxasm_spu_package_matrix
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR:PATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DCDISASM_SOURCE_DIR:PATH=${XXASM_CDISASM_SOURCE_DIR}"
+            "-DXXFCLIB_SOURCE_DIR:PATH=${XXASM_XXFCLIB_SOURCE_DIR}"
+            "-DWORK_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/spu-package-tests"
+            "-DGENERATOR:STRING=${CMAKE_GENERATOR}"
+            "-DPLATFORM:STRING=${CMAKE_GENERATOR_PLATFORM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_spu_package.cmake")
+    set_tests_properties(xxasm_spu_package_matrix PROPERTIES LABELS "spu;package;install" RUN_SERIAL TRUE TIMEOUT 2400)
+endif()
+
+if(XXASM_BUILD_CATALOG_TESTS)
+    if(NOT XXASM_USE_EXTRA_OPCODES)
+        message(FATAL_ERROR "Catalog audits require XXASM_USE_EXTRA_OPCODES=ON")
+    endif()
+    if(NOT EXISTS "${XXASM_CDISASM_SOURCE_DIR}/src/arm/arm_generated_decoder.h")
+        message(FATAL_ERROR "Catalog audits require the matching cdisasm reference source tree")
+    endif()
+    add_executable(xxasm_catalog_tests tests/test_catalog.c tests/catalog_generated.inc)
+    target_compile_features(xxasm_catalog_tests PRIVATE c_std_11)
+    target_link_libraries(xxasm_catalog_tests PRIVATE xxasm::xxasm)
+    target_include_directories(xxasm_catalog_tests PRIVATE
+        "${XXASM_CDISASM_SOURCE_DIR}/src/arm")
+endif()
+
+if(XXASM_BUILD_PRIVATE_TESTS)
+    if(NOT IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/private_tests")
+        message(FATAL_ERROR
+            "XXASM_BUILD_PRIVATE_TESTS is ON but private_tests is absent")
+    endif()
+    enable_testing()
+    add_subdirectory(private_tests)
+endif()
+
+if(XXASM_INSTALL)
+    install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md CHANGELOG.md
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
+    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs")
+    install(FILES src/xxasm_x86_extra_manifest.json
+        src/xxasm_arm_extra_sysregs.json tools/arm_extra_coverage.json
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/catalogs")
+    install(DIRECTORY LICENSES/
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/licenses")
+    if(XXASM_ENABLE_SPU)
+        install(TARGETS xxasm_spu EXPORT xxasmTargets)
+    endif()
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/xxasm-variant.txt"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+    install(TARGETS xxasm EXPORT xxasmTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(XXASM_BUILD_CLI)
+        install(TARGETS xxasm_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endif()
+    install(DIRECTORY include/xxasm DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxasm")
+    if(_xxasm_bundled_xxfclib_runtime)
+        install(TARGETS xxasm_xxfclib_runtime EXPORT xxasmTargets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        foreach(_xxasm_header_dir io memory global rt strings)
+            install(DIRECTORY
+                "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/${_xxasm_header_dir}"
+                DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxfclib")
+        endforeach()
+        install(FILES "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/xxfc_defs.h"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxfclib")
+        install(FILES
+            "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/formats/xx_uniextract_enums.inc"
+            "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/formats/xx_format_gap_enums.inc"
+            "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/formats/xx_format_gap_aliases.inc"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxfclib/formats")
+        install(FILES
+            "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/formats/audio/die_music/xx_die_music_enums.inc"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxfclib/formats/audio/die_music")
+        install(FILES "${XXASM_XXFCLIB_SOURCE_DIR}/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/licenses/xxfclib")
+    endif()
+    configure_package_config_file(cmake/xxasmConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
+    install(EXPORT xxasmTargets NAMESPACE xxasm::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+endif()

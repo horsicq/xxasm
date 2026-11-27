@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "source": "../cdisasm",
+  "canonical_forms": 6569,
+  "canonical_recipes_accounted": 6569,
+  "direct_alias_recipes": 595,
+  "excluded_alias_ids": [
+    61,
+    62,
+    64,
+    65,
+    85,
+    86,
+    89,
+    90,
+    145,
+    146,
+    148,
+    149,
+    169,
+    170,
+    173,
+    174
+  ],
+  "numeric_semantic_overrides": 3254,
+  "alias_operand_binding_equations": 87,
+  "canonical_operand_binding_equations": 20,
+  "sme_register_and_offset_affine_corrections": 2046,
+  "optional_zero_rotation_selections": 24,
+  "half_width_source_type_selections": 106,
+  "supplemental_apple_descriptors": 34,
+  "supplemental_forms": [
+    {
+      "form_id": 6570,
+      "mnemonic": "HINTE",
+      "source": "cdisasm_arm_decode_generated_priority",
+      "operand": "imm16, excluding reserved MSR/MRS progression"
+    }
+  ],
+  "coverage_status": "inverse engine generated; operand-domain completeness requires exhaustive tests",
+  "inputs": {
+    "src/arm/generated/cdisasm_arm_assembly_decode.inc": "25f1963269553ac4e44b235716b55e449d6f73d3c8df4c6a6103d655d586ad85",
+    "src/arm/generated/cdisasm_arm_assembly_format.inc": "fd26e9fb68d111b7ba88819c9c9a1706a38ff6a9a67ac6e16cee5e3fdd9d61dd",
+    "src/arm/arm_generated_formatter.c": "0f102cd96b34263fb23a357742d970df22a62f6fee628082c9577a6956e2abae",
+    "src/arm/arm_pstate_msr.h": "423a26447804bdcba9f89de9bfa2870907157295adfdc4b290e5ae33f6f5dfde",
+    "src/arm/arm_pstate_msr_format.h": "8924b36a15e008c5c40ad0c7328978de28464e5f3effb73c0ef87bc86ba5caa3",
+    "tools/isa_codegen/generated/arm_tree_nodes.tsv": "a6b394cce833edb303226a5ceb8668d67dd6a6ac8cf5764b7ec95e0b5593242f",
+    "tools/isa_codegen/generated/arm_tree_leaves.tsv": "745abe7de7aa9df1385416cf1c89dbd3aaa4f177f544d0a196d27c876f0778ee",
+    "tools/isa_codegen/generated/arm_tree_aliases.tsv": "7e682d954ec369a43e125c254def1c9ff0a1806f71ef655ed8b662965ec071fd",
+    "tools/isa_codegen/generated/arm_tree_programs.tsv": "662e133b3a766e70e64b835e2370f30989a06f5e32e6c22258c1d0f7a5f80d5e",
+    "tools/isa_codegen/generated/arm_tree_bytecode.tsv": "d88c216de764c861ba47ea36a24ffef816bb6323c027aec3c3e2b1c497ce0922",
+    "tools/isa_codegen/generated/arm_assembly_manifest.json": "18cbd086eac2f21594a24e3078c5ec90013b6b3e0734df05057ed3fb9aa19094",
+    "src/arm/generated/cdisasm_arm_leaf_semantics.inc": "7aa04b3fd39dac98b9811c7c343223942beb957c37c4defacc01bced148d46d4",
+    "tools/isa_codegen/generated/arm_open_immediate_oracle.tsv": "d2b467914dbef021e60e6a7039cd486edc9c2c922cf3d8daac5bbf50e553d2a1",
+    "src/arm/arm_apple_decoder.c": "39580e5cdf095674033567e0a1763df2d9cad026115f32d1d5ac6ea4436ddef5"
+  },
+  "native_semantic_reference_inputs": {
+    "src/arm/cdisasm_arm.c": "199ecd79b5041152b2c599a3f8fe53d1f98580cf55f552ccb31bed7d4f52bb49",
+    "src/arm/arm_decoder.c": "f60456a3fdfd16ff5c8d3d323450beea439073a88792da2b4cf0070bca7bd88c",
+    "src/arm/arm_t32_decoder.c": "01b4a09b33f75576a091cde8e82f7fff2c3eb2f61ed174d5a09c583f6d614eee",
+    "src/arm/arm_modern_decoder.c": "426fc98ce5204b7827cfc2cf2157107ef5852d1b9b2fd46a52b4bd9cd45500c1",
+    "src/arm/cdisasm_arm_format.c": "a258e931a2b9e0c0d43c1de9ec303effa9b2a98a515c1d6b3cf7462b71af7577"
+  }
+}

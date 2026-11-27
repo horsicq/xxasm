@@ -1,0 +1,164 @@
+# xxasm changelog
+
+## 0.7.0 — 2026-11-27
+
+- Release the original-A2 additions with cdisasm 12.19.0: zero-immediate `attn`,
+  eight external-PID transfers and distinct XO371 `mftb`, plus QPX-owned
+  AXUCR0 selector 976 read/write aliases. Preserve all prior IDs and profiles.
+  Totals: 2,246 forms, 1,493 aliases, 44 profiles, 3,341 SPR records and
+  42,803 intended pairs; all 80 added pairs have exact external witnesses.
+- Preserve typed public-form encoding and fix provisional forward-symbol TBR
+  selection without bypassing final validation. SPU remains 199 forms and
+  587 independently assembled pairs in a separate architecture.
+- Add pinned Ghidra evidence for 18 original `ehpriv` tuples; retain actual
+  LLVM10 QPX assembly. PPC strict completeness remains FAIL: 42,705 exact,
+  40 equivalence-only and 58 unverified. No decoder match substitutes for it.
+- Reconcile finite numerical, privileged-QEMU and native-collector evidence.
+  Preserve 18 historical and 64 POWER10 numerical failures, seven privileged
+  model/case failures, FreeBSD UNKNOWN and the unsupported masked guest.
+  No physical PPC or native Microsoft Windows execution is claimed.
+- Refresh installed scope documents, CXAsm integration, Linux/MinGW/Wine
+  publisher validation and native-Windows preparation; refresh retained MIPS
+  evidence only after the final source freeze.
+
+## 0.6.0 — 2026-11-24
+
+- Release the cdisasm 12.18.0 PPC inventory: 2,245 forms, 1,491 aliases,
+  44 profiles and 3,340 finite SPR records. Add explicit POWER/POWER2,
+  403GCX and 460EX/EXr/GT profiles, source-backed server/embedded controls
+  and original-A2 watch aliases, preserving identities and decode-back.
+- Add the separate SPU encoder: 199 forms, 31 aliases, three profiles and
+  28 channel names; IBM/GNU register syntax, channels, local-label fixups,
+  endian-independent BE instructions and reversible single-instruction aliases.
+  All 587 intended pairs and 2,348 pair/styles have exact independent witnesses.
+- Publish installed PPC/SPU coverage and final scope qualifications. PPC
+  assembly completeness remains a failing result: 42,607 exact pairs,
+  40 equivalence-only and 76 unverified. QPX has actual LLVM10 assembly.
+  Full PPC catalog regression has 512,676 exact round trips; strict GNU,
+  LLVM and Capstone decoding has zero unexplained outcomes.
+- Retain bounded QEMU execution evidence separately: 1,497 case pairs,
+  1,479 passing expectations and 18 known fres signed-zero numerical failures.
+  No physical-hardware, privileged-system or complete numerical claim.
+- Integrate immutable SPU configuration, installed component/variant checks,
+  CXAsm profile/help/smoke coverage and native/MinGW publisher builds.
+
+## 0.5.0 — 2026-11-23
+
+- **PowerPC gap-round release:** 1,995 forms, 442 reversible aliases and 40
+  explicit profiles, adding 324 forms, 392 aliases and ten profiles while
+  preserving earlier form IDs and CPU ordinals. Encoding still uses cdisasm's
+  public descriptors with mandatory typed decode-back verification.
+- Complete the declared modern/server additions: 29 masked prefixed MMA
+  forms, paired-VSR and prefixed scalar-VSX transfers, POWER10 vector/DFP
+  additions, POWER6 paired-FPR transfers, 970 segment bridges, atomics,
+  cache/system controls, BH hints, reversible PNOP suffixes and SPR aliases.
+- Add `e500mc`, `e5500`, `e6500`, `476`, `e200z0`, `e200z0h`, `e200z3`,
+  `e200z4`, `e200z6` and `e200z7`, with per-core facility and mode checks.
+  Add nine VLE SCI8 immediate families, e200 context/system and EFPU2 forms,
+  e500v2 full-GPR64 conversions, e6500 VMX additions, A2 ERAT/system forms
+  and QPX logical aliases. VLE instructions retain BE halfword storage.
+- Retained validation: 491,844 exact catalog round trips across 40,987
+  form/profile/mode/endian/encoding pairs; 40,451 exact independent assembly
+  vectors and 472 independent typed-QPX decoder vectors. Three strict
+  disassembly matrices each check 163,948 cases with zero unexplained outcomes.
+  External assembly evidence covers 40,963 pairs, including 40 documented
+  ignored-field equivalences. Strict assembly generation still rejects the
+  24 independently unverified pairs: 18 nonzero `ehpriv` operations, three
+  `e_dnh` and three `se_dnh`. No completeness requirement is waived.
+- Publish the reduced remaining-gap inventory in `docs/ppc_coverage.md`,
+  including primary-manual, implementation-specific SPR and oracle limits;
+  named profiles describe their enumerated encoding scope.
+
+## 0.4.0 — 2026-11-22
+
+- **PowerPC backend** (`XXASM_ENABLE_PPC`, default ON): 30 explicit profiles
+  cover classic 32-bit, original AltiVec/VMX, paired singles, scalar 64-bit
+  and server-generation subsets through POWER10, PPC4xx/Book-E/SPE, VLE and
+  A2/QPX. The encoder consumes cdisasm's 1,671 public forms and 50 aliases,
+  accepting only candidates whose typed operands, controls and targets
+  decode back exactly. Profile names denote the documented inventory,
+  with modern/server, VLE and A2 gaps retained explicitly.
+- GNU-style named/bare registers, CR-bit expressions, `@l`/`@h`/`@ha`, `.`,
+  PPC `#` comments, endian/facility directives and four-byte `.word`.
+  `li`/`lis`/`la` and prefixed `pli`/`pla` remain single instructions;
+  branch alignment/ranges and prefixed 64-byte boundaries are checked.
+  No external relocations or implicit long-branch sequences are added.
+- Explicit VLE mode (`processor vle`, `.vle on|off`, `XXASM_FLAG_PPC_VLE`)
+  emits mixed 16/32-bit BE instruction storage independently of data byte
+  order. QPX retains its own register class and incompatible dialect gates.
+- Retained verification: 366,444 exact catalog round trips across all
+  30,537 form/profile/mode/endian pairs; 30,033 exact independently assembled
+  vectors plus 472 QPX vectors checked by an independent typed Capstone
+  decoder. The 61,546 primary and 308 secondary oracle attempts have zero
+  unexplained outcomes; 32 additional `dssall` cases use documented
+  ignored-bit equivalence. See `docs/ppc_coverage.md` for classifications
+  and the distinction between assembly and decoder evidence.
+
+## 0.3.0 — 2026-11-22
+
+- **Motorola 68000 family** (`XXASM_ENABLE_M68K`): 68000/68008/68010/68020/
+  68030/68040/68060 (plus LC/EC variants) and CPU32, with the 68881/68882
+  FPU, the 68030/68040/68060 MMU instructions and the 68851 additions
+  (`fpu on` / `pmmu on`, or `m68020+fpu`). No catalog of its own: the
+  encoder fills cdisasm's M68K form table and accepts only words cdisasm
+  decodes back to the same instruction and operand values.
+- Motorola syntax (`move.l (8,a0),d1`, `8(a0,d1.w)`, `([bd,a0,d1.l*4],od)`,
+  `d0-d7/a0-a6`, `d1{5:8}`, `$hex`, `%binary`, `@octal`, `*`), GNU `%`
+  registers, `dc.b/w/l`, `ds.b/w/l`, `even`, `*` comment lines; data is
+  big-endian. Branch sizes (`.s/.w/.l`), abs.W/abs.L and brief/full
+  extension formats are chosen automatically (grow-only layout); exact
+  mnemonics win over `adda`/`cmpa`/`addq` shortcuts. FPU immediates accept
+  float literals (`#1.5`) or `$hex` bit patterns.
+- **ColdFire** on the same backend: ISA_A (with/without divide), ISA_A+,
+  ISA_B (with/without USP), ISA_C, CFV4E and MCF part names; `mac on`,
+  `emac on`, `fpu on` add the units. MAC/EMAC syntax `mac.w d1.u,d2.l<<,
+  (a0)&,d3,acc1` (GNU `%d1u` and separate `<<` accepted), ColdFire movec
+  registers, long-only indexes. Checked against GNU as 2.47 (8,190
+  byte-identical vectors, `tools/generate_m68k_cf_tests.py`,
+  `docs/m68k_coldfire_coverage.md`) and by the catalog audit on eight
+  ColdFire profiles.
+- Oracles: 1,245 llvm-mc 21 vectors (`tools/generate_m68k_tests.py`,
+  `docs/m68k_coverage.md`, llvm-mc defects listed there) and a catalog
+  audit that round-trips every cdisasm M68K form under seven CPU profiles
+  (`xxasm_m68k_catalog_audit`).
+- GNU `.long`/`.int` are 4 bytes on every target (they were 2 on x86);
+  `.align` takes bytes on M68K and x86.
+
+## 0.2.0 — 2026-11-21
+
+- **MIPS backend** (`XXASM_ENABLE_MIPS`): MIPS I–V, MIPS32/64 R1–R6, microMIPS,
+  MIPS16e and nanoMIPS through a catalog of encoding forms solved against
+  cdisasm (every emitted word is decoded and printed back before it is
+  accepted). Vendor families (Octeon, Loongson, R5900, Allegrex, …) and the
+  `family` / `nofamily` directives.
+- GNU `as` compatibility for MIPS: `.byte/.half/.word/.dword/.ascii/.asciiz/
+  .space/.align/.p2align/.balign/.org`, `.set` (`noat`, `at`, `reorder`,
+  `noreorder`, `micromips`, `mips16`, `arch=`, `mipsN`; other options are
+  accepted without effect), `.set sym, value` / `.equ` / `sym = value`, `#`
+  comments, section and symbol directives accepted and ignored, named CP0 and
+  hardware registers, `save`/`restore` lists, Octeon `sync` aliases.
+- MIPS macros that use `$at`: `blt/bge/bgt/ble` (+ unsigned, register or
+  immediate; compares with zero become `bltz`-style branches),
+  `ulw/usw/uld/usd/ulh/ulhu/ush`, `li.s`/`li.d`, loads and stores with offsets
+  beyond 16 bits or a bare address. `.set noat` rejects them.
+- `.set reorder` fills delay slots with `nop` (microMIPS short-delay forms take
+  `nop16`); xxasm never moves instructions.
+- MIPS16 `li` with small negative values becomes `li` + `neg`.
+- Solver robustness: forms whose operand spelling depends on other fields
+  (MT `mttr`/`mftr`, R5900 VU suffixes, MIPS16 `save`/`restore` lists) are
+  re-seeded from a word printed in the source's shape; R5900 VU dest masks
+  missing from the catalog are derived (`vabs.xyw`); `(vi2)z` operands parse;
+  an exact operand count is preferred over omitted trailing zeros.
+  Seeded catalog entries were re-derived from several words each
+  (`xxasm_mips_catalog_tests --refresh-discovered`).
+- Oracles: 1927 llvm-mc vectors, 5018 GNU binutils `.d` vectors, and a catalog
+  audit that round-trips every decodable form under 41 CPU profiles
+  (`xxasm_mips_catalog_audit`: 0 gaps, 0 mismatches;
+  `xxasm_mips_catalog_robustness`, label `slow`, with another operand stream).
+- `XXASM_VERSION_STRING` and `XXASM_VERSION_MAJOR/MINOR/PATCH` in
+  `xxasm_config.h`; `xxasm_version_string()` returns the CMake project version.
+
+## 0.1.0
+
+- x86/x64/x86-16, ARM/Thumb and ARM64 flat-binary assembler (renamed from
+  xcasm).

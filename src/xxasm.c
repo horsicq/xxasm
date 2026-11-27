@@ -1,0 +1,1885 @@
+#include "xxasm_internal.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+#include <limits.h>
+#include <stdlib.h>
+
+#define XC_DEFAULT_LIMIT ((size_t)64 * 1024 * 1024)
+#define XC_SOURCE_LIMIT ((size_t)16 * 1024 * 1024)
+#define XC_PASS_LIMIT 128
+
+typedef struct xc_symbol {
+    char *name;
+    uint64_t value;
+    bool known;
+    size_t local_line; /* SPU numeric label definition; zero for named symbols. */
+} xc_symbol;
+
+typedef struct xc_line {
+    char *body;
+    size_t number;
+    size_t symbol; /* SIZE_MAX unless this line defines a symbol. */
+    bool equ;
+    size_t size;
+} xc_line;
+
+typedef struct xc_program {
+    xc_line *lines;
+    size_t count;
+    xc_symbol *symbols;
+    size_t symbol_count;
+    xxasm_options options;
+    uint8_t *output;
+    size_t capacity;
+    size_t offset;
+    uint64_t origin;
+    bool org_seen;
+    bool changed;
+} xc_program;
+
+typedef struct xc_expr {
+    xc_context *ctx;
+    const char *cursor;
+    unsigned depth;
+} xc_expr;
+
+int xc_error(xc_context *ctx, const char *format, ...)
+{
+    if (ctx->error && !ctx->error->message[0]) {
+        va_list args;
+        ctx->error->line = ctx->line;
+        va_start(args, format);
+        vsnprintf(ctx->error->message, sizeof(ctx->error->message), format, args);
+        va_end(args);
+    }
+    return 0;
+}
+
+static char *xc_copy_n(const char *text, size_t size)
+{
+    char *copy = (char *)xx_mem_alloc(size + 1);
+    if (copy) {
+        xx_mem_copy(copy, text, size);
+        copy[size] = 0;
+    }
+    return copy;
+}
+
+int xc_equal(const char *left, const char *right)
+{
+    while (*left && *right) {
+        if (tolower((unsigned char)*left++) != tolower((unsigned char)*right++)) return 0;
+    }
+    return *left == *right;
+}
+
+char *xc_trim(char *text)
+{
+    size_t length;
+    while (isspace((unsigned char)*text)) ++text;
+    length = strlen(text);
+    while (length && isspace((unsigned char)text[length - 1])) text[--length] = 0;
+    return text;
+}
+
+static bool xc_name_first(char ch)
+{
+    return isalpha((unsigned char)ch) || ch == '_' || ch == '.' || ch == '?';
+}
+
+static bool xc_name_char(char ch)
+{
+    return xc_name_first(ch) || isdigit((unsigned char)ch);
+}
+
+static void xc_parse_processor_context(xc_context *ctx, const char *text);
+
+/* The initial parser preserves '#' as a comment: ARM immediates use it. */
+static int xc_strip_comment(xc_context *ctx, char *text)
+{
+    {
+        /* Motorola: a line whose first non-blank character is '*' is a comment. */
+        char *p = text;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '*') {
+            *text = 0;
+            return 1;
+        }
+    }
+    char quote = 0;
+    for (; *text; ++text) {
+        if (quote) {
+            if (*text == '\\' && text[1]) ++text;
+            else if (*text == quote) quote = 0;
+        } else if (*text == '\'' || *text == '"') quote = *text;
+        else if (*text == ';' || (*text == '/' && text[1] == '/') ||
+                 (*text == '#' && (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU))) {
+            *text = 0;
+            return 1;
+        }
+    }
+    return quote ? xc_error(ctx, "unterminated string") : 1;
+}
+
+int xc_split(char *text, char **parts, size_t capacity)
+{
+    char stack[64], quote = 0;
+    size_t depth = 0, count = 0;
+    char *start = text;
+    if (!*xc_trim(text)) return 0;
+    for (;;) {
+        char ch = *text;
+        if (quote) {
+            if (ch == '\\' && text[1]) ++text;
+            else if (ch == quote) quote = 0;
+            else if (!ch) return -1;
+        } else if (ch == '\'' || ch == '"') quote = ch;
+        else if (ch == '(' || ch == '[' || ch == '{') {
+            if (depth == sizeof(stack)) return -1;
+            stack[depth++] = ch;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+            char expected = ch == ')' ? '(' : ch == ']' ? '[' : '{';
+            if (!depth || stack[--depth] != expected) return -1;
+        } else if ((!ch || ch == ',') && !depth) {
+            if (count == capacity) return -1;
+            *text = 0;
+            parts[count] = xc_trim(start);
+            if (!*parts[count++]) return -1;
+            if (!ch) return (int)count;
+            start = text + 1;
+        } else if (!ch) return -1;
+        ++text;
+    }
+}
+
+int xc_emit(xc_context *ctx, uint64_t value, unsigned size)
+{
+    unsigned index;
+    if (size > 8 || ctx->size + size > sizeof(ctx->bytes)) return xc_error(ctx, "instruction too long");
+    for (index = 0; index < size; ++index) ctx->bytes[ctx->size++] = (uint8_t)(value >> (index * 8));
+    return 1;
+}
+
+static void xc_space(xc_expr *expr)
+{
+    while (isspace((unsigned char)*expr->cursor)) ++expr->cursor;
+}
+
+static int xc_digit(char ch)
+{
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    ch = (char)tolower((unsigned char)ch);
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    return -1;
+}
+
+static int xc_escape(xc_context *ctx, const char **cursor, uint8_t *value)
+{
+    unsigned char ch = (unsigned char)*(*cursor)++;
+    if (!ch) return xc_error(ctx, "unterminated string escape");
+    if (ch != '\\') {
+        *value = ch;
+        return 1;
+    }
+    ch = (unsigned char)*(*cursor)++;
+    switch (ch) {
+        case 'n': *value = '\n'; break;
+        case 'r': *value = '\r'; break;
+        case 't': *value = '\t'; break;
+        case '0': *value = 0; break;
+        case '\\':
+        case '\'':
+        case '"': *value = ch; break;
+        case 'x': {
+            int a = xc_digit((*cursor)[0]);
+            int b = (*cursor)[0] ? xc_digit((*cursor)[1]) : -1;
+            if (a < 0 || b < 0) return xc_error(ctx, "\\x requires two hexadecimal digits");
+            *value = (uint8_t)(a * 16 + b);
+            *cursor += 2;
+            break;
+        }
+        default: return xc_error(ctx, "unknown string escape");
+    }
+    return 1;
+}
+
+static int xc_expr_binary(xc_expr *expr, int minimum, uint64_t *value);
+
+static int xc_expr_atom(xc_expr *expr, uint64_t *value)
+{
+    const char *start, *end;
+    xc_program *program = (xc_program *)expr->ctx->user;
+    char ch;
+    xc_space(expr);
+    if (++expr->depth > 64) return xc_error(expr->ctx, "expression nesting limit exceeded");
+    ch = *expr->cursor;
+    if (ch == '+' || ch == '-' || ch == '~') {
+        ++expr->cursor;
+        if (!xc_expr_atom(expr, value)) return 0;
+        if (ch == '-') *value = UINT64_C(0) - *value;
+        if (ch == '~') *value = ~*value;
+    } else if (ch == '(') {
+        ++expr->cursor;
+        if (!xc_expr_binary(expr, 1, value)) return 0;
+        xc_space(expr);
+        if (*expr->cursor++ != ')') return xc_error(expr->ctx, "expected ')' in expression");
+    } else if (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K &&
+               ((ch == '$' && isxdigit((unsigned char)expr->cursor[1])) || (ch == '%' && (expr->cursor[1] == '0' || expr->cursor[1] == '1')) ||
+                (ch == '@' && expr->cursor[1] >= '0' && expr->cursor[1] <= '7'))) {
+        /* Motorola literals: $hex, %binary, @octal. */
+        unsigned base = ch == '$' ? 16u : ch == '%' ? 2u : 8u;
+        int digit;
+        ++expr->cursor;
+        *value = 0;
+        while ((digit = xc_digit(*expr->cursor)) >= 0 && (unsigned)digit < base) {
+            if (*value > (UINT64_MAX - (unsigned)digit) / base) return xc_error(expr->ctx, "integer literal exceeds 64 bits");
+            *value = *value * base + (unsigned)digit;
+            ++expr->cursor;
+        }
+        if (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') return xc_error(expr->ctx, "invalid number");
+    } else if (ch == '*' && CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K) {
+        /* Motorola location counter. */
+        ++expr->cursor;
+        *value = expr->ctx->pc;
+    } else if (ch == '.' && !xc_name_char(expr->cursor[1]) &&
+               (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_SPU)) {
+        ++expr->cursor;
+        *value = expr->ctx->pc;
+        expr->ctx->location_expression = true;
+    } else if (ch == '$') {
+        ++expr->cursor;
+        if (*expr->cursor == '$') {
+            ++expr->cursor;
+            *value = program->origin;
+        } else {
+            *value = expr->ctx->pc;
+            expr->ctx->location_expression = true;
+        }
+    } else if (ch == '\'') {
+        uint8_t byte;
+        ++expr->cursor;
+        if (!*expr->cursor || *expr->cursor == '\'' || !xc_escape(expr->ctx, &expr->cursor, &byte)) return xc_error(expr->ctx, "expected one character");
+        if (*expr->cursor++ != '\'') return xc_error(expr->ctx, "character literal must contain one byte");
+        *value = byte;
+    } else if (isdigit((unsigned char)ch)) {
+        unsigned base = 10;
+        *value = 0;
+        start = expr->cursor;
+        while (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') ++expr->cursor;
+        end = expr->cursor;
+        if (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_SPU && end > start + 1 && (end[-1] == 'f' || end[-1] == 'b')) {
+            const char *digit = start;
+            size_t index, selected = SIZE_MAX, distance = SIZE_MAX;
+            while (digit < end - 1 && isdigit((unsigned char)*digit)) ++digit;
+            if (digit == end - 1) {
+                for (index = 0; index < program->symbol_count; ++index) {
+                    xc_symbol *symbol = &program->symbols[index];
+                    size_t line = symbol->local_line, delta;
+                    if (!line || strlen(symbol->name) != (size_t)(digit - start) || memcmp(symbol->name, start, (size_t)(digit - start))) continue;
+                    if (end[-1] == 'b') {
+                        if (line > expr->ctx->line) continue;
+                        delta = expr->ctx->line - line;
+                    } else {
+                        if (line <= expr->ctx->line) continue;
+                        delta = line - expr->ctx->line;
+                    }
+                    if (delta < distance) {
+                        selected = index;
+                        distance = delta;
+                    }
+                }
+                if (selected != SIZE_MAX && program->symbols[selected].known) *value = program->symbols[selected].value;
+                else {
+                    expr->ctx->unresolved = true;
+                    if (expr->ctx->final) return xc_error(expr->ctx, "undefined local label '%.*s'", (int)(end - start), start);
+                }
+                goto postfix;
+            }
+        }
+        if (end - start > 2 && start[0] == '0') {
+            switch (tolower((unsigned char)start[1])) {
+                case 'x':
+                    base = 16;
+                    start += 2;
+                    break;
+                case 'b':
+                    base = 2;
+                    start += 2;
+                    break;
+                case 'o':
+                    base = 8;
+                    start += 2;
+                    break;
+                default: break;
+            }
+        }
+        /* C-style unsigned suffixes occur in radare's x86 assembly corpus.
+         * They change the type of a constant, not its encoded bit pattern. */
+        if (end > start && tolower((unsigned char)end[-1]) == 'u') --end;
+        if (base == 10 && end > start + 1) {
+            if (tolower((unsigned char)end[-1]) == 'h') {
+                base = 16;
+                --end;
+            } else if (tolower((unsigned char)end[-1]) == 'b') {
+                base = 2;
+                --end;
+            }
+        }
+        if (start == end) return xc_error(expr->ctx, "empty number");
+        for (; start < end; ++start) {
+            int digit;
+            if (*start == '_') continue;
+            digit = xc_digit(*start);
+            if (digit < 0 || (unsigned)digit >= base) return xc_error(expr->ctx, "invalid number");
+            if (*value > (UINT64_MAX - (unsigned)digit) / base) return xc_error(expr->ctx, "integer literal exceeds 64 bits");
+            *value = *value * base + (unsigned)digit;
+        }
+    } else if (ch == '%' && isalpha((unsigned char)expr->cursor[1])) {
+        /* MIPS relocation operators, resolved at assembly time. */
+        char name[8];
+        size_t length = 0;
+        uint64_t inner;
+        ++expr->cursor;
+        while (isalpha((unsigned char)*expr->cursor) && length + 1 < sizeof(name)) name[length++] = (char)tolower((unsigned char)*expr->cursor++);
+        name[length] = 0;
+        xc_space(expr);
+        if (*expr->cursor++ != '(') return xc_error(expr->ctx, "expected '(' after %%%s", name);
+        if (!xc_expr_binary(expr, 1, &inner)) return 0;
+        xc_space(expr);
+        if (*expr->cursor++ != ')') return xc_error(expr->ctx, "expected ')' after %%%s operand", name);
+        if (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_MIPS && expr->ctx->variant == 3u && (!strcmp(name, "lo") || !strcmp(name, "hi"))) {
+            /* nanoMIPS: lui takes bits 31:12 and ori/addiu the low 12 bits (no carry). */
+            *value = !strcmp(name, "lo") ? (inner & 0xfffu) : ((inner >> 12) & 0xfffffu);
+        } else if (!strcmp(name, "lo")) *value = (uint64_t)(int64_t)(int16_t)(uint16_t)(inner & 0xffffu);
+        else if (!strcmp(name, "hi")) *value = ((inner + UINT64_C(0x8000)) >> 16) & 0xffffu;
+        else if (!strcmp(name, "higher")) *value = ((inner + UINT64_C(0x80008000)) >> 32) & 0xffffu;
+        else if (!strcmp(name, "highest")) *value = ((inner + UINT64_C(0x800080008000)) >> 48) & 0xffffu;
+        else return xc_error(expr->ctx, "unknown operator %%%s (use %%hi, %%lo, %%higher or %%highest)", name);
+    } else if (xc_name_first(ch)) {
+        size_t index, length;
+        start = expr->cursor++;
+        while (xc_name_char(*expr->cursor)) ++expr->cursor;
+        length = (size_t)(expr->cursor - start);
+        for (index = 0; index < program->symbol_count; ++index) {
+            xc_symbol *symbol = &program->symbols[index];
+            if (strlen(symbol->name) == length && !memcmp(symbol->name, start, length)) {
+                if (!symbol->known) {
+                    expr->ctx->unresolved = true;
+                    if (expr->ctx->final) return xc_error(expr->ctx, "unresolved symbol '%s'", symbol->name);
+                }
+                *value = symbol->known ? symbol->value : 0;
+                goto postfix;
+            }
+        }
+        expr->ctx->unresolved = true;
+        if (expr->ctx->final) return xc_error(expr->ctx, "undefined symbol '%.*s'", (int)length, start);
+        *value = 0;
+    } else return xc_error(expr->ctx, "expected expression near '%s'", expr->cursor);
+postfix:
+    if (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_SPU) {
+        bool spu = CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_SPU;
+        xc_space(expr);
+        while (*expr->cursor == '@') {
+            const char *modifier = ++expr->cursor;
+            size_t length;
+            while (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') ++expr->cursor;
+            length = (size_t)(expr->cursor - modifier);
+            if (length == 1 && tolower((unsigned char)modifier[0]) == 'l') *value &= UINT64_C(0xffff);
+            else if (length == 1 && tolower((unsigned char)modifier[0]) == 'h') *value = (*value >> 16) & UINT64_C(0xffff);
+            else if (!spu && length == 2 && tolower((unsigned char)modifier[0]) == 'h' && tolower((unsigned char)modifier[1]) == 'a')
+                *value = ((*value + UINT64_C(0x8000)) >> 16) & UINT64_C(0xffff);
+            else if (spu) return xc_error(expr->ctx, "unsupported SPU relocation modifier '@%.*s' (use @l or @h)", (int)length, modifier);
+            else return xc_error(expr->ctx, "unsupported PPC relocation modifier '@%.*s' (use @l, @h or @ha)", (int)length, modifier);
+            expr->ctx->ppc_fragment = true;
+            xc_space(expr);
+        }
+    }
+    --expr->depth;
+    return 1;
+}
+
+static int xc_operator(const char *cursor, int *length)
+{
+    *length = 1;
+    if (cursor[0] == '|' && cursor[1] != '|') return 1;
+    if (cursor[0] == '^') return 2;
+    if (cursor[0] == '&' && cursor[1] != '&') return 3;
+    if ((cursor[0] == '<' && cursor[1] == '<') || (cursor[0] == '>' && cursor[1] == '>')) {
+        *length = 2;
+        return 4;
+    }
+    if (cursor[0] == '+' || cursor[0] == '-') return 5;
+    if (cursor[0] == '*' || cursor[0] == '/' || cursor[0] == '%') return 6;
+    return 0;
+}
+
+static int xc_expr_binary(xc_expr *expr, int minimum, uint64_t *value)
+{
+    if (!xc_expr_atom(expr, value)) return 0;
+    for (;;) {
+        int length, precedence;
+        char op;
+        uint64_t right;
+        xc_space(expr);
+        precedence = xc_operator(expr->cursor, &length);
+        if (precedence < minimum) return 1;
+        op = *expr->cursor;
+        expr->cursor += length;
+        if (!xc_expr_binary(expr, precedence + 1, &right)) return 0;
+        switch (op) {
+            case '|': *value |= right; break;
+            case '^': *value ^= right; break;
+            case '&': *value &= right; break;
+            case '<':
+            case '>':
+                if (right >= 64) {
+                    if (!expr->ctx->final && expr->ctx->unresolved) {
+                        *value = 0;
+                        break;
+                    }
+                    return xc_error(expr->ctx, "shift count must be below 64");
+                }
+                *value = op == '<' ? *value << (unsigned)right : *value >> (unsigned)right;
+                break;
+            case '+': *value += right; break;
+            case '-': *value -= right; break;
+            case '*': *value *= right; break;
+            case '/':
+            case '%':
+                if (!right) {
+                    if (!expr->ctx->final && expr->ctx->unresolved) {
+                        *value = 0;
+                        break;
+                    }
+                    return xc_error(expr->ctx, "division by zero");
+                }
+                *value = op == '/' ? *value / right : *value % right;
+                break;
+            default: return 0;
+        }
+    }
+}
+
+static int xc_evaluate(xc_context *ctx, const char *text, uint64_t *value)
+{
+    xc_expr expr = {ctx, text, 0};
+    if (!xc_expr_binary(&expr, 1, value)) return 0;
+    xc_space(&expr);
+    if (*expr.cursor) return xc_error(ctx, "unexpected expression text '%s'", expr.cursor);
+    return 1;
+}
+
+int xc_eval(xc_context *ctx, const char *text, uint64_t *value)
+{
+    ctx->ppc_fragment = false;
+    ctx->location_expression = false;
+    while (isspace((unsigned char)*text)) ++text;
+    if (*text == '#') ++text;
+    return ctx->evaluate(ctx, text, value);
+}
+
+static int xc_add_symbol(xc_context *ctx, xc_program *program, const char *name, size_t *index)
+{
+    xc_symbol *symbols;
+    size_t i;
+    for (i = 0; i < program->symbol_count; ++i)
+        if (!program->symbols[i].local_line && !strcmp(program->symbols[i].name, name)) return xc_error(ctx, "duplicate symbol '%s'", name);
+    symbols = (xc_symbol *)xx_mem_realloc(program->symbols, (program->symbol_count + 1) * sizeof(*symbols));
+    if (!symbols) return xc_error(ctx, "out of memory");
+    program->symbols = symbols;
+    *index = program->symbol_count++;
+    memset(&symbols[*index], 0, sizeof(*symbols));
+    symbols[*index].name = xc_copy_n(name, strlen(name));
+    return symbols[*index].name ? 1 : xc_error(ctx, "out of memory");
+}
+
+static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
+{
+    size_t number = 1;
+    const char *start = source;
+    if (!strncmp(start, "\xEF\xBB\xBF", 3)) start += 3;
+    while (*start) {
+        const char *end = strchr(start, '\n');
+        char *copy, *body, *name_end;
+        xc_line line;
+        xc_line *lines;
+        size_t length = end ? (size_t)(end - start) : strlen(start);
+        memset(&line, 0, sizeof(line));
+        line.symbol = SIZE_MAX;
+        line.number = number;
+        ctx->line = number;
+        copy = xc_copy_n(start, length);
+        if (!copy) return xc_error(ctx, "out of memory");
+        xc_parse_processor_context(ctx, copy);
+        if (!xc_strip_comment(ctx, copy)) {
+            xx_mem_free(copy);
+            return 0;
+        }
+        body = xc_trim(copy);
+        /* GNU symbol definitions: `.set sym, value`, `.equ sym, value`,
+         * `.equiv sym, value` and `sym = value` become `sym equ value`. */
+        {
+            char *rest = NULL;
+            if ((!strncmp(body, ".set", 4) || !strncmp(body, ".equ", 4)) && isspace((unsigned char)body[4])) rest = body + 4;
+            else if (!strncmp(body, ".equiv", 6) && isspace((unsigned char)body[6])) rest = body + 6;
+            if (rest) {
+                char *comma = strchr(rest, ',');
+                if (comma) {
+                    char *name = xc_trim(rest), *value;
+                    *comma = 0;
+                    name = xc_trim(name);
+                    value = xc_trim(comma + 1);
+                    if (xc_name_first(*name)) {
+                        memmove(body, name, strlen(name) + 1);
+                        strcat(body, " equ ");
+                        memmove(body + strlen(body), value, strlen(value) + 1);
+                    }
+                }
+            } else {
+                char *equals = strchr(body, '=');
+                if (equals && equals > body && equals[1] != '=' && strchr("<>!", equals[-1]) == NULL) {
+                    char *p = body;
+                    while (xc_name_char(*p)) ++p;
+                    if (p > body && xc_name_first(*body) && xc_trim(p) == equals) {
+                        size_t needed;
+                        char *rewritten, *value = xc_trim(equals + 1);
+                        *p = 0;
+                        needed = strlen(body) + strlen(value) + 6;
+                        rewritten = (char *)xx_mem_alloc(needed);
+                        if (!rewritten) {
+                            xx_mem_free(copy);
+                            return xc_error(ctx, "out of memory");
+                        }
+                        snprintf(rewritten, needed, "%s equ %s", body, value);
+                        xx_mem_free(copy);
+                        copy = body = rewritten;
+                    }
+                }
+            }
+        }
+        name_end = body;
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU && isdigit((unsigned char)*body)) {
+            while (isdigit((unsigned char)*name_end)) ++name_end;
+            if (*name_end == ':') {
+                *name_end = 0;
+                if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                    xx_mem_free(copy);
+                    return 0;
+                }
+                program->symbols[line.symbol].local_line = number;
+                body = xc_trim(name_end + 1);
+                name_end = body;
+            }
+        }
+        if (xc_name_first(*body)) {
+            while (xc_name_char(*name_end)) ++name_end;
+            if (*name_end == ':') {
+                if (line.symbol != SIZE_MAX) {
+                    xx_mem_free(copy);
+                    return xc_error(ctx, "only one label is allowed on a source line");
+                }
+                *name_end = 0;
+                if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                    xx_mem_free(copy);
+                    return 0;
+                }
+                body = xc_trim(name_end + 1);
+            } else if (isspace((unsigned char)*name_end)) {
+                char *word = name_end;
+                while (isspace((unsigned char)*word)) ++word;
+                if (tolower((unsigned char)word[0]) == 'e' && word[0] && word[1] && word[2] && tolower((unsigned char)word[1]) == 'q' &&
+                    tolower((unsigned char)word[2]) == 'u' && isspace((unsigned char)word[3])) {
+                    if (line.symbol != SIZE_MAX) {
+                        xx_mem_free(copy);
+                        return xc_error(ctx, "a symbol definition cannot follow another label on the same source line");
+                    }
+                    *name_end = 0;
+                    if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                        xx_mem_free(copy);
+                        return 0;
+                    }
+                    line.equ = true;
+                    body = xc_trim(word + 3);
+                }
+            }
+        }
+        if (*body || line.symbol != SIZE_MAX) {
+            line.body = xc_copy_n(body, strlen(body));
+            xx_mem_free(copy);
+            if (!line.body) return xc_error(ctx, "out of memory");
+            lines = (xc_line *)xx_mem_realloc(program->lines, (program->count + 1) * sizeof(*lines));
+            if (!lines) {
+                xx_mem_free(line.body);
+                return xc_error(ctx, "out of memory");
+            }
+            program->lines = lines;
+            lines[program->count++] = line;
+        } else xx_mem_free(copy);
+        if (!end) break;
+        start = end + 1;
+        ++number;
+    }
+    return 1;
+}
+
+static int xc_append(xc_context *ctx, const void *bytes, size_t size)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    size_t limit = program->options.max_output_size;
+    if (size > limit - program->offset) return xc_error(ctx, "output size limit exceeded");
+    if (ctx->final && (program->offset > program->capacity || size > program->capacity - program->offset)) return xc_error(ctx, "layout changed during final emission");
+    if ((uint64_t)(program->offset + size) > UINT64_MAX - program->origin) return xc_error(ctx, "address overflow");
+    if (program->output && size) xx_mem_copy(program->output + program->offset, bytes, size);
+    program->offset += size;
+    ctx->pc = program->origin + (uint64_t)program->offset;
+    return 1;
+}
+
+static int xc_grow(xc_context *ctx, size_t size)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    if (size > program->options.max_output_size - program->offset) return xc_error(ctx, "output size limit exceeded");
+    if (ctx->final && (program->offset > program->capacity || size > program->capacity - program->offset)) return xc_error(ctx, "layout changed during final emission");
+    if ((uint64_t)(program->offset + size) > UINT64_MAX - program->origin) return xc_error(ctx, "address overflow");
+    program->offset += size;
+    ctx->pc = program->origin + (uint64_t)program->offset;
+    return 1;
+}
+
+static bool xc_whole_string(const char *text)
+{
+    char delimiter = *text++;
+    if (delimiter != '\'' && delimiter != '"') return false;
+    for (; *text; ++text) {
+        if (*text == '\\' && text[1]) ++text;
+        else if (*text == delimiter) {
+            ++text;
+            while (isspace((unsigned char)*text)) ++text;
+            return !*text;
+        }
+    }
+    return false;
+}
+
+static int xc_data(xc_context *ctx, char *text, unsigned width, unsigned depth)
+{
+    char *parts[256];
+    int count, index;
+    xc_program *program = (xc_program *)ctx->user;
+    if (depth > 32) return xc_error(ctx, "dup nesting limit exceeded");
+    count = xc_split(text, parts, 256);
+    if (count <= 0) return xc_error(ctx, "invalid data list (maximum 256 items per list)");
+    for (index = 0; index < count; ++index) {
+        char *item = parts[index], *p = item, quote = 0, *dup = NULL;
+        unsigned nesting = 0;
+        for (; *p; ++p) {
+            if (quote) {
+                if (*p == '\\' && p[1]) ++p;
+                else if (*p == quote) quote = 0;
+            } else if (*p == '\'' || *p == '"') quote = *p;
+            else if (*p == '(') ++nesting;
+            else if (*p == ')' && nesting) --nesting;
+            else if (!nesting && (p == item || isspace((unsigned char)p[-1])) && tolower((unsigned char)p[0]) == 'd' && p[1] && p[2] &&
+                     tolower((unsigned char)p[1]) == 'u' && tolower((unsigned char)p[2]) == 'p' && (p[3] == '(' || isspace((unsigned char)p[3]))) {
+                dup = p;
+                break;
+            }
+        }
+        if (dup) {
+            uint64_t repeat;
+            size_t begin, unit, total;
+            char *inner, *copy;
+            size_t length;
+            *dup = 0;
+            if (!xc_eval(ctx, xc_trim(item), &repeat)) return 0;
+            inner = xc_trim(dup + 3);
+            length = strlen(inner);
+            if (length < 2 || *inner != '(' || inner[length - 1] != ')') return xc_error(ctx, "dup requires '(data list)'");
+            inner[length - 1] = 0;
+            ++inner;
+            if (repeat > program->options.max_output_size) return xc_error(ctx, "dup count exceeds output limit");
+            if (!repeat) continue;
+            begin = program->offset;
+            copy = xc_copy_n(inner, strlen(inner));
+            if (!copy) return xc_error(ctx, "out of memory");
+            if (!xc_data(ctx, copy, width, depth + 1)) {
+                xx_mem_free(copy);
+                return 0;
+            }
+            xx_mem_free(copy);
+            unit = program->offset - begin;
+            if (unit && repeat > (program->options.max_output_size - begin) / unit) return xc_error(ctx, "dup exceeds output size limit");
+            total = unit * (size_t)repeat;
+            if (!strchr(inner, '$') &&
+                !((CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) &&
+                  strchr(inner, '.'))) {
+                if (!xc_grow(ctx, total - unit)) return 0;
+                if (program->output && unit) {
+                    size_t done = unit;
+                    while (done < total) {
+                        size_t chunk = done < total - done ? done : total - done;
+                        xx_mem_copy(program->output + begin + done, program->output + begin, chunk);
+                        done += chunk;
+                    }
+                }
+            } else {
+                uint64_t iteration;
+                for (iteration = 1; iteration < repeat; ++iteration) {
+                    copy = xc_copy_n(inner, strlen(inner));
+                    if (!copy) return xc_error(ctx, "out of memory");
+                    if (!xc_data(ctx, copy, width, depth + 1)) {
+                        xx_mem_free(copy);
+                        return 0;
+                    }
+                    xx_mem_free(copy);
+                }
+            }
+        } else if (width == 1 && xc_whole_string(item)) {
+            const char *cursor = item + 1;
+            char delimiter = *item;
+            while (*cursor && *cursor != delimiter) {
+                uint8_t byte;
+                if (!xc_escape(ctx, &cursor, &byte) || !xc_append(ctx, &byte, 1)) return 0;
+            }
+            if (*cursor++ != delimiter || *xc_trim((char *)cursor)) return xc_error(ctx, "invalid string data");
+        } else {
+            uint64_t value;
+            uint8_t bytes[8];
+            unsigned j, bits = width * 8;
+            if (!xc_eval(ctx, item, &value)) return 0;
+            if (ctx->final && bits < 64 && value > ((UINT64_C(1) << bits) - 1) && value < UINT64_MAX - ((UINT64_C(1) << (bits - 1)) - 1))
+                return xc_error(ctx, "data value does not fit %u bits", bits);
+            for (j = 0; j < width; ++j) bytes[ctx->big_endian ? width - 1 - j : j] = (uint8_t)(value >> (j * 8));
+            if (!xc_append(ctx, bytes, width)) return 0;
+        }
+    }
+    return 1;
+}
+
+static char *xc_word(char **text)
+{
+    char *word = xc_trim(*text), *end = word;
+    while (*end && !isspace((unsigned char)*end)) ++end;
+    if (*end) *end++ = 0;
+    *text = xc_trim(end);
+    return word;
+}
+
+static int xc_processor_valid(xc_context *ctx)
+{
+    uint32_t mask, bit = 0;
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_X86) {
+        mask = cdisasm_x86_cpu_mode_mask(ctx->processor);
+        if (ctx->mode == CDISASM_MODE_16) bit = CDISASM_X86_MODE_MASK_16;
+        if (ctx->mode == CDISASM_MODE_32) bit = CDISASM_X86_MODE_MASK_32;
+        if (ctx->mode == CDISASM_MODE_64) bit = CDISASM_X86_MODE_MASK_64;
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
+        mask = cdisasm_arm_decoder_mode_mask(ctx->processor);
+        if (ctx->mode == CDISASM_ARM_MODE_A32) bit = CDISASM_ARM_MODE_MASK_A32;
+        if (ctx->mode == CDISASM_ARM_MODE_T32) bit = CDISASM_ARM_MODE_MASK_T32;
+        if (ctx->mode == CDISASM_ARM_MODE_A64) bit = CDISASM_ARM_MODE_MASK_A64;
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
+        return xc_mips_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K) {
+        return xc_m68k_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC) {
+        return xc_ppc_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) {
+        return xc_spu_processor_valid(ctx);
+    } else return xc_error(ctx, "unknown cdisasm processor ID 0x%08x", (unsigned)ctx->processor);
+    if (ctx->revision || ctx->variant || ctx->big_endian) return xc_error(ctx, "revision, encoding variant and big-endian apply to MIPS only");
+    return (mask & bit) ? 1 : xc_error(ctx, "processor does not support the requested mode");
+}
+
+typedef struct xc_named_processor {
+    const char *name;
+    cdisasm_cpu_id processor;
+    uint32_t mode;
+    uint32_t revision;
+    uint32_t variant;
+    uint8_t big; /* MIPS default byte order: 1 big, 0 little. */
+    const char *description;
+} xc_named_processor;
+
+#define XC_MIPS_ANY (CDISASM_CPU_GROUP_MIPS | UINT32_C(0))
+#define XC_MIPS_ID(n) (CDISASM_CPU_GROUP_MIPS | UINT32_C(n))
+static const xc_named_processor xc_processors[] = {
+    {"x86", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, "x86 32-bit"},
+    {"x86-32", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, NULL},
+    {"x64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, "x86-64"},
+    {"x86-64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, NULL},
+    {"amd64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, NULL},
+    {"x86-16", CDISASM_CPU_X86, CDISASM_MODE_16, 0, 0, 0, "x86 16-bit"},
+    {"spu", CDISASM_CPU_GROUP_SPU | 0u, 32, 0, 0, 1, "SPU required ISA 1.0 (BE instructions)"},
+    {"cell-spu", CDISASM_CPU_GROUP_SPU | 1u, 32, 0, 0, 1, "SPU ISA 1.0 with Cell/MFC channel names"},
+    {"spu12-dp", CDISASM_CPU_GROUP_SPU | 2u, 32, 0, 0, 1, "SPU ISA 1.2 with optional DP compare/test"},
+    {"ppc32", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 1, "Classic 32-bit PowerPC baseline (big endian)"},
+    {"ppc32le", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 0, "Classic 32-bit PowerPC baseline (little endian)"},
+    {"ppc", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 1, NULL},
+    {"601", CDISASM_CPU_GROUP_PPC | 1u, 32, 0, 0, 1, "PowerPC 601"},
+    {"603", CDISASM_CPU_GROUP_PPC | 2u, 32, 0, 0, 1, "PowerPC 603"},
+    {"604", CDISASM_CPU_GROUP_PPC | 3u, 32, 0, 0, 1, "PowerPC 604"},
+    {"750", CDISASM_CPU_GROUP_PPC | 4u, 32, 0, 0, 1, "PowerPC 750"},
+    {"7400", CDISASM_CPU_GROUP_PPC | 5u, 32, 0, 0, 1, "PowerPC 7400 (AltiVec)"},
+    {"7410", CDISASM_CPU_GROUP_PPC | 6u, 32, 0, 0, 1, "PowerPC 7410 (AltiVec)"},
+    {"7450", CDISASM_CPU_GROUP_PPC | 7u, 32, 0, 0, 1, "PowerPC 7450 (AltiVec)"},
+    {"7455", CDISASM_CPU_GROUP_PPC | 8u, 32, 0, 0, 1, "PowerPC 7455 (AltiVec)"},
+    {"750cl", CDISASM_CPU_GROUP_PPC | 9u, 32, 0, 0, 1, "PowerPC 750CL (paired singles)"},
+    {"gekko", CDISASM_CPU_GROUP_PPC | 10u, 32, 0, 0, 1, "Gekko (paired singles)"},
+    {"broadway", CDISASM_CPU_GROUP_PPC | 11u, 32, 0, 0, 1, "Broadway (paired singles)"},
+    {"ppc64", CDISASM_CPU_GROUP_PPC | 12u, 64, 0, 0, 1, "ppc64 PowerPC profile"},
+    {"970", CDISASM_CPU_GROUP_PPC | 13u, 64, 0, 0, 1, "970 PowerPC profile"},
+    {"power4", CDISASM_CPU_GROUP_PPC | 14u, 64, 0, 0, 1, "power4 PowerPC profile"},
+    {"power5", CDISASM_CPU_GROUP_PPC | 15u, 64, 0, 0, 1, "power5 PowerPC profile"},
+    {"power6", CDISASM_CPU_GROUP_PPC | 16u, 64, 0, 0, 1, "power6 PowerPC profile"},
+    {"power7", CDISASM_CPU_GROUP_PPC | 17u, 64, 0, 0, 1, "power7 PowerPC profile"},
+    {"power8", CDISASM_CPU_GROUP_PPC | 18u, 64, 0, 0, 1, "power8 PowerPC profile"},
+    {"power9", CDISASM_CPU_GROUP_PPC | 19u, 64, 0, 0, 1, "power9 PowerPC profile"},
+    {"power10", CDISASM_CPU_GROUP_PPC | 20u, 64, 0, 0, 1, "power10 PowerPC profile"},
+    {"vle", CDISASM_CPU_GROUP_PPC | 27u, 32, 0, 0, 1, "VLE baseline (explicit 16/32-bit BE instruction mode)"},
+    {"403", CDISASM_CPU_GROUP_PPC | 21u, 32, 0, 0, 1, "PowerPC403 embedded profile"},
+    {"405", CDISASM_CPU_GROUP_PPC | 22u, 32, 0, 0, 1, "PowerPC405 embedded profile"},
+    {"440", CDISASM_CPU_GROUP_PPC | 23u, 32, 0, 0, 1, "PowerPC440 Book-E profile"},
+    {"460", CDISASM_CPU_GROUP_PPC | 24u, 32, 0, 0, 1, "PowerPC460 implemented440-compatible profile"},
+    {"e500v1", CDISASM_CPU_GROUP_PPC | 25u, 32, 0, 0, 1, "e500v1 Book-E and SPE profile"},
+    {"e500v2", CDISASM_CPU_GROUP_PPC | 26u, 32, 0, 0, 1, "e500v2 Book-E and SPE profile"},
+    {"e500", CDISASM_CPU_GROUP_PPC | 26u, 32, 0, 0, 1, "e500v2 Book-E and SPE profile"},
+    {"a2", CDISASM_CPU_GROUP_PPC | 28u, 64, 0, 0, 1, "A2 Book-E64 core subset"},
+    {"a2qpx", CDISASM_CPU_GROUP_PPC | 29u, 64, 0, 0, 1, "A2 with QPX and scalar FPU subset"},
+    {"qpx", CDISASM_CPU_GROUP_PPC | 29u, 64, 0, 0, 1, "A2 QPX dialect"},
+    {"e500mc", CDISASM_CPU_GROUP_PPC | 30u, 32, 0, 0, 1, "e500mc PowerPC profile"},
+    {"e5500", CDISASM_CPU_GROUP_PPC | 31u, 64, 0, 0, 1, "e5500 PowerPC profile"},
+    {"e6500", CDISASM_CPU_GROUP_PPC | 32u, 64, 0, 0, 1, "e6500 PowerPC profile"},
+    {"476", CDISASM_CPU_GROUP_PPC | 33u, 32, 0, 0, 1, "476 PowerPC profile"},
+    {"460ex", CDISASM_CPU_GROUP_PPC | 40u, 32, 0, 0, 1, "460EX/EXr/GT audited core and scalar FPU"},
+    {"403gcx", CDISASM_CPU_GROUP_PPC | 41u, 32, 0, 0, 1, "403GCX May1997 integer and MMU profile"},
+    {"power", CDISASM_CPU_GROUP_PPC | 42u, 32, 0, 0, 1, "Original RS/6000 POWER"},
+    {"power2", CDISASM_CPU_GROUP_PPC | 43u, 32, 0, 0, 1, "Original RS/6000 POWER2"},
+    {"e200z0", CDISASM_CPU_GROUP_PPC | 34u, 32, 0, 0, 1, "e200z0 PowerPC profile"},
+    {"e200z0h", CDISASM_CPU_GROUP_PPC | 35u, 32, 0, 0, 1, "e200z0h PowerPC profile"},
+    {"e200z3", CDISASM_CPU_GROUP_PPC | 36u, 32, 0, 0, 1, "e200z3 PowerPC profile"},
+    {"e200z4", CDISASM_CPU_GROUP_PPC | 37u, 32, 0, 0, 1, "e200z4 PowerPC profile"},
+    {"e200z6", CDISASM_CPU_GROUP_PPC | 38u, 32, 0, 0, 1, "e200z6 PowerPC profile"},
+    {"e200z7", CDISASM_CPU_GROUP_PPC | 39u, 32, 0, 0, 1, "e200z7 PowerPC profile"},
+    {"g4", CDISASM_CPU_GROUP_PPC | 7u, 32, 0, 0, 1, NULL},
+    {"ppc601", CDISASM_CPU_GROUP_PPC | 1u, 32, 0, 0, 1, NULL},
+    {"ppc603", CDISASM_CPU_GROUP_PPC | 2u, 32, 0, 0, 1, NULL},
+    {"ppc604", CDISASM_CPU_GROUP_PPC | 3u, 32, 0, 0, 1, NULL},
+    {"ppc750", CDISASM_CPU_GROUP_PPC | 4u, 32, 0, 0, 1, NULL},
+    {"ppc7400", CDISASM_CPU_GROUP_PPC | 5u, 32, 0, 0, 1, NULL},
+    {"ppc7410", CDISASM_CPU_GROUP_PPC | 6u, 32, 0, 0, 1, NULL},
+    {"ppc7450", CDISASM_CPU_GROUP_PPC | 7u, 32, 0, 0, 1, NULL},
+    {"ppc7455", CDISASM_CPU_GROUP_PPC | 8u, 32, 0, 0, 1, NULL},
+    {"ppc750cl", CDISASM_CPU_GROUP_PPC | 9u, 32, 0, 0, 1, NULL},
+    {"m68000", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, "Motorola 68000"},
+    {"m68k", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, NULL},
+    {"m68008", CDISASM_M68K_CPU_68008, 0, 0, 0, 1, "Motorola 68008"},
+    {"m68010", CDISASM_M68K_CPU_68010, 0, 0, 0, 1, "Motorola 68010"},
+    {"m68020", CDISASM_M68K_CPU_68020, 0, 0, 0, 1, "Motorola 68020 (fpu/pmmu directives add a 68881/68851)"},
+    {"m68020+fpu", CDISASM_M68K_CPU_68020, CDISASM_M68K_FEATURE_FPU, 0, 0, 1, "68020 with a 68881/68882"},
+    {"m68ec020", CDISASM_M68K_CPU_68EC020, 0, 0, 0, 1, NULL},
+    {"m68030", CDISASM_M68K_CPU_68030, 0, 0, 0, 1, "Motorola 68030 (PMMU subset)"},
+    {"m68030+fpu", CDISASM_M68K_CPU_68030, CDISASM_M68K_FEATURE_FPU, 0, 0, 1, "68030 with a 68881/68882"},
+    {"m68ec030", CDISASM_M68K_CPU_68EC030, 0, 0, 0, 1, NULL},
+    {"m68040", CDISASM_M68K_CPU_68040, 0, 0, 0, 1, "Motorola 68040 (FPU, MMU)"},
+    {"m68lc040", CDISASM_M68K_CPU_68LC040, 0, 0, 0, 1, NULL},
+    {"m68ec040", CDISASM_M68K_CPU_68EC040, 0, 0, 0, 1, NULL},
+    {"m68060", CDISASM_M68K_CPU_68060, 0, 0, 0, 1, "Motorola 68060 (FPU, MMU)"},
+    {"m68lc060", CDISASM_M68K_CPU_68LC060, 0, 0, 0, 1, NULL},
+    {"m68ec060", CDISASM_M68K_CPU_68EC060, 0, 0, 0, 1, NULL},
+    {"cpu32", CDISASM_M68K_CPU_CPU32, 0, 0, 0, 1, "Motorola CPU32 (68330/68332/68340...)"},
+    {"m68k-any", CDISASM_M68K_CPU_ANY, 0, 0, 0, 1, "every 68000-family instruction"},
+    /* ColdFire: ISA profiles; `mac on`, `emac on` and `fpu on` add the units. */
+    {"cf-isa-a", CDISASM_M68K_CPU_CF_ISA_A, 0, 0, 0, 1, "ColdFire ISA_A (mac/emac/fpu directives add units)"},
+    {"cf-isa-a-nodiv", CDISASM_M68K_CPU_CF_ISA_A_NODIV, 0, 0, 0, 1, "ColdFire ISA_A without hardware divide"},
+    {"cf-isa-aplus", CDISASM_M68K_CPU_CF_ISA_APLUS, 0, 0, 0, 1, "ColdFire ISA_A+"},
+    {"cf-isa-b", CDISASM_M68K_CPU_CF_ISA_B, 0, 0, 0, 1, "ColdFire ISA_B"},
+    {"cf-isa-b-nousp", CDISASM_M68K_CPU_CF_ISA_B_NOUSP, 0, 0, 0, 1, "ColdFire ISA_B without a user stack pointer"},
+    {"cf-isa-c", CDISASM_M68K_CPU_CF_ISA_C, 0, 0, 0, 1, "ColdFire ISA_C"},
+    {"cf-isa-c-nodiv", CDISASM_M68K_CPU_CF_ISA_C_NODIV, 0, 0, 0, 1, "ColdFire ISA_C without hardware divide"},
+    {"cfv4e", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, "ColdFire V4e (ISA_B, EMAC, FPU)"},
+    {"coldfire", CDISASM_M68K_CPU_COLDFIRE, 0, 0, 0, 1, "every ColdFire instruction"},
+    {"mcf5206e", CDISASM_M68K_CPU_CF_ISA_A, CDISASM_M68K_FEATURE_MAC, 0, 0, 1, "ColdFire MCF5206e (ISA_A, MAC)"},
+    {"mcf5307", CDISASM_M68K_CPU_CF_ISA_A, CDISASM_M68K_FEATURE_MAC, 0, 0, 1, "ColdFire MCF5307 (ISA_A, MAC)"},
+    {"mcf5407", CDISASM_M68K_CPU_CF_ISA_B, CDISASM_M68K_FEATURE_MAC, 0, 0, 1, "ColdFire MCF5407 (ISA_B, MAC)"},
+    {"mcf5249", CDISASM_M68K_CPU_CF_ISA_A, CDISASM_M68K_FEATURE_MAC | CDISASM_M68K_FEATURE_EMAC, 0, 0, 1, "ColdFire MCF5249 (ISA_A, EMAC)"},
+    {"mcf5282", CDISASM_M68K_CPU_CF_ISA_APLUS, CDISASM_M68K_FEATURE_MAC | CDISASM_M68K_FEATURE_EMAC, 0, 0, 1, "ColdFire MCF5282 (ISA_A+, EMAC)"},
+    {"mcf5475", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, "ColdFire MCF5475 (V4e)"},
+    {"mcf5485", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, NULL},
+    {"arm", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, "Arm A32"},
+    {"arm32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
+    {"a32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
+    {"thumb", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_T32, 0, 0, 0, "Arm T32 (Thumb)"},
+    {"t32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_T32, 0, 0, 0, NULL},
+    {"arm64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, "Arm A64 (AArch64)"},
+    {"aarch64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, NULL},
+    {"a64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, NULL},
+    /* Generic MIPS: ISA revision with every optional unit available. Names
+     * take an optional "el" (little-endian) or "eb" (big-endian) suffix. */
+    {"mips", XC_MIPS_ANY, 32, 33, 0, 1, "MIPS32 Release 2 (alias of mips32r2)"},
+    {"mips1", XC_MIPS_ANY, 32, 1, 0, 1, "MIPS I"},
+    {"mips2", XC_MIPS_ANY, 32, 2, 0, 1, "MIPS II"},
+    {"mips3", XC_MIPS_ANY, 64, 3, 0, 1, "MIPS III"},
+    {"mips4", XC_MIPS_ANY, 64, 4, 0, 1, "MIPS IV"},
+    {"mips5", XC_MIPS_ANY, 64, 5, 0, 1, "MIPS V"},
+    {"mips32", XC_MIPS_ANY, 32, 33, 0, 1, "MIPS32 Release 2"},
+    {"mips32r1", XC_MIPS_ANY, 32, 32, 0, 1, "MIPS32 Release 1"},
+    {"mips32r2", XC_MIPS_ANY, 32, 33, 0, 1, "MIPS32 Release 2"},
+    {"mips32r3", XC_MIPS_ANY, 32, 34, 0, 1, "MIPS32 Release 3"},
+    {"mips32r5", XC_MIPS_ANY, 32, 36, 0, 1, "MIPS32 Release 5"},
+    {"mips32r6", XC_MIPS_ANY, 32, 37, 0, 1, "MIPS32 Release 6"},
+    {"mips64", XC_MIPS_ANY, 64, 65, 0, 1, "MIPS64 Release 2"},
+    {"mips64r1", XC_MIPS_ANY, 64, 64, 0, 1, "MIPS64 Release 1"},
+    {"mips64r2", XC_MIPS_ANY, 64, 65, 0, 1, "MIPS64 Release 2"},
+    {"mips64r3", XC_MIPS_ANY, 64, 66, 0, 1, "MIPS64 Release 3"},
+    {"mips64r5", XC_MIPS_ANY, 64, 68, 0, 1, "MIPS64 Release 5"},
+    {"mips64r6", XC_MIPS_ANY, 64, 69, 0, 1, "MIPS64 Release 6"},
+    {"micromips", XC_MIPS_ANY, 32, 34, 2, 1, "microMIPS32 Release 3"},
+    {"micromips32r3", XC_MIPS_ANY, 32, 34, 2, 1, NULL},
+    {"micromips32r5", XC_MIPS_ANY, 32, 36, 2, 1, "microMIPS32 Release 5"},
+    {"micromips32r6", XC_MIPS_ANY, 32, 37, 2, 1, "microMIPS32 Release 6"},
+    {"micromips64", XC_MIPS_ANY, 64, 66, 2, 1, "microMIPS64 Release 3"},
+    {"micromips64r6", XC_MIPS_ANY, 64, 69, 2, 1, "microMIPS64 Release 6"},
+    {"mips16", XC_MIPS_ANY, 32, 33, 1, 1, "MIPS16e (MIPS32 Release 2)"},
+    {"mips16e", XC_MIPS_ANY, 32, 33, 1, 1, NULL},
+    {"nanomips", XC_MIPS_ANY, 32, 37, 3, 0, "nanoMIPS32 (little-endian by default)"},
+    {"nanomips64", XC_MIPS_ANY, 64, 69, 3, 0, "nanoMIPS64"},
+    /* Named cdisasm CPU profiles: exact revision and optional units. */
+    {"r2000", XC_MIPS_ID(36), 32, 0, 0, 1, "MIPS R2000"},
+    {"r3000", XC_MIPS_ID(1), 32, 0, 0, 1, "MIPS R3000"},
+    {"r4000", XC_MIPS_ID(2), 64, 0, 0, 1, "MIPS R4000"},
+    {"r4300", XC_MIPS_ID(37), 64, 0, 0, 1, "NEC VR4300"},
+    {"r4400", XC_MIPS_ID(38), 64, 0, 0, 1, "MIPS R4400"},
+    {"r4600", XC_MIPS_ID(39), 64, 0, 0, 1, "MIPS R4600"},
+    {"r5000", XC_MIPS_ID(40), 64, 0, 0, 1, "MIPS R5000"},
+    {"r8000", XC_MIPS_ID(41), 64, 0, 0, 1, "MIPS R8000"},
+    {"r10000", XC_MIPS_ID(42), 64, 0, 0, 1, "MIPS R10000"},
+    {"4kc", XC_MIPS_ID(3), 32, 0, 0, 1, "MIPS 4Kc"},
+    {"24kc", XC_MIPS_ID(4), 32, 0, 0, 1, "MIPS 24Kc"},
+    {"24kf", XC_MIPS_ID(5), 32, 0, 0, 1, "MIPS 24Kf"},
+    {"24kec", XC_MIPS_ID(8), 32, 0, 0, 1, "MIPS 24KEc (DSP)"},
+    {"34kc", XC_MIPS_ID(9), 32, 0, 0, 1, "MIPS 34Kc (DSP, MT)"},
+    {"34kn", XC_MIPS_ID(10), 32, 0, 0, 1, "MIPS 34Kn (MT)"},
+    {"74kc", XC_MIPS_ID(11), 32, 0, 0, 1, "MIPS 74Kc (DSPr2)"},
+    {"1004kc", XC_MIPS_ID(12), 32, 0, 0, 1, "MIPS 1004Kc"},
+    {"5kc", XC_MIPS_ID(6), 64, 0, 0, 1, "MIPS 5Kc"},
+    {"5kf", XC_MIPS_ID(7), 64, 0, 0, 1, "MIPS 5Kf"},
+    {"m14k", XC_MIPS_ID(48), 32, 0, 0, 1, "MIPS M14K"},
+    {"m5100", XC_MIPS_ID(49), 32, 0, 0, 1, "MIPS M5100"},
+    {"m5100-fpu", XC_MIPS_ID(50), 32, 0, 0, 1, NULL},
+    {"m5100-dsp", XC_MIPS_ID(51), 32, 0, 0, 1, NULL},
+    {"m5100-fpu-dsp", XC_MIPS_ID(52), 32, 0, 0, 1, NULL},
+    {"microaptiv", XC_MIPS_ID(43), 32, 0, 0, 1, "MIPS microAptiv"},
+    {"interaptiv", XC_MIPS_ID(44), 32, 0, 0, 1, "MIPS interAptiv"},
+    {"interaptiv-fpu", XC_MIPS_ID(45), 32, 0, 0, 1, NULL},
+    {"interaptiv-mr2", XC_MIPS_ID(63), 32, 0, 0, 1, "MIPS interAptiv MR2 (MIPS16e2)"},
+    {"interaptiv-mr2-fpu", XC_MIPS_ID(64), 32, 0, 0, 1, NULL},
+    {"proaptiv", XC_MIPS_ID(46), 32, 0, 0, 1, "MIPS proAptiv"},
+    {"proaptiv-fpu", XC_MIPS_ID(47), 32, 0, 0, 1, NULL},
+    {"p5600", XC_MIPS_ID(13), 32, 0, 0, 1, "MIPS P5600"},
+    {"p5600-fpu", XC_MIPS_ID(17), 32, 0, 0, 1, NULL},
+    {"p5600-fpu-msa", XC_MIPS_ID(18), 32, 0, 0, 1, NULL},
+    {"i6400", XC_MIPS_ID(14), 64, 0, 0, 1, "MIPS I6400"},
+    {"i6400-fpu", XC_MIPS_ID(19), 64, 0, 0, 1, NULL},
+    {"i6400-fpu-msa", XC_MIPS_ID(20), 64, 0, 0, 1, NULL},
+    {"i6500", XC_MIPS_ID(15), 64, 0, 0, 1, "MIPS I6500"},
+    {"i6500-fpu", XC_MIPS_ID(21), 64, 0, 0, 1, NULL},
+    {"i6500-fpu-msa", XC_MIPS_ID(22), 64, 0, 0, 1, NULL},
+    {"p6600", XC_MIPS_ID(16), 64, 0, 0, 1, "MIPS P6600"},
+    {"p6600-fpu", XC_MIPS_ID(23), 64, 0, 0, 1, NULL},
+    {"p6600-fpu-msa", XC_MIPS_ID(24), 64, 0, 0, 1, NULL},
+    {"i7200", XC_MIPS_ID(53), 32, 0, 3, 0, "MIPS I7200 (nanoMIPS)"},
+    {"i7200-dsp", XC_MIPS_ID(65), 32, 0, 3, 0, NULL},
+    {"allegrex", XC_MIPS_ID(25), 32, 0, 0, 0, "Sony Allegrex (PSP)"},
+    {"r5900", XC_MIPS_ID(26), 64, 0, 0, 0, "Toshiba R5900 (PS2 EE)"},
+    {"octeon", XC_MIPS_ID(27), 64, 0, 0, 1, "Cavium Octeon"},
+    {"octeon+", XC_MIPS_ID(28), 64, 0, 0, 1, "Cavium Octeon+"},
+    {"octeonp", XC_MIPS_ID(28), 64, 0, 0, 1, NULL},
+    {"octeon2", XC_MIPS_ID(54), 64, 0, 0, 1, "Cavium Octeon II"},
+    {"octeon3", XC_MIPS_ID(55), 64, 0, 0, 1, "Cavium Octeon III"},
+    {"loongson2e", XC_MIPS_ID(29), 64, 0, 0, 0, "Loongson 2E"},
+    {"loongson2f", XC_MIPS_ID(30), 64, 0, 0, 0, "Loongson 2F"},
+    {"loongson3a", XC_MIPS_ID(31), 64, 0, 0, 0, "Loongson 3A3000"},
+    {"loongson3a3000", XC_MIPS_ID(31), 64, 0, 0, 0, NULL},
+    {"loongson3a4000", XC_MIPS_ID(32), 64, 0, 0, 0, "Loongson 3A4000"},
+    {"xlr", XC_MIPS_ID(33), 64, 0, 0, 1, "RMI XLR"},
+    {"xls", XC_MIPS_ID(34), 64, 0, 0, 1, "RMI XLS"},
+    {"xlp", XC_MIPS_ID(35), 64, 0, 0, 1, "Netlogic XLP"},
+    {"jz4750", XC_MIPS_ID(56), 32, 0, 0, 0, "Ingenic JZ4750 (MXU)"},
+    {"jz4760", XC_MIPS_ID(57), 32, 0, 0, 0, NULL},
+    {"jz4770", XC_MIPS_ID(58), 32, 0, 0, 0, NULL},
+    {"jz4775", XC_MIPS_ID(59), 32, 0, 0, 0, NULL},
+    {"jz4780", XC_MIPS_ID(60), 32, 0, 0, 0, "Ingenic JZ4780 (MXU)"},
+    {"x1000", XC_MIPS_ID(61), 32, 0, 0, 0, "Ingenic X1000"},
+    {"m200", XC_MIPS_ID(62), 32, 0, 0, 0, "Ingenic M200"},
+};
+
+static const xc_named_processor *xc_find_processor(const char *name, int *endian)
+{
+    char lowered[48];
+    size_t index, length = strlen(name);
+    *endian = -1;
+    if (length >= sizeof(lowered)) return NULL;
+    for (index = 0; index <= length; ++index) lowered[index] = (char)tolower((unsigned char)name[index]);
+    for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+        if (!strcmp(lowered, xc_processors[index].name)) return &xc_processors[index];
+    /* Explicit PPC byte-order suffix, including named CPU profiles. */
+    if (length > 2 && (!strcmp(lowered + length - 2, "le") || !strcmp(lowered + length - 2, "be"))) {
+        *endian = lowered[length - 2] == 'b';
+        lowered[length - 2] = 0;
+        for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+            if (!strcmp(lowered, xc_processors[index].name) && CDISASM_CPU_GROUP_OF(xc_processors[index].processor) == CDISASM_CPU_GROUP_PPC)
+                return &xc_processors[index];
+        lowered[length - 2] = (char)tolower((unsigned char)name[length - 2]);
+    }
+    /* Optional MIPS byte-order suffix. */
+    if (length > 2 && (!strcmp(lowered + length - 2, "el") || !strcmp(lowered + length - 2, "eb"))) {
+        *endian = lowered[length - 1] == 'b';
+        lowered[length - 2] = 0;
+        for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+            if (!strcmp(lowered, xc_processors[index].name) && CDISASM_CPU_GROUP_OF(xc_processors[index].processor) == CDISASM_CPU_GROUP_MIPS)
+                return &xc_processors[index];
+    }
+    return NULL;
+}
+
+static void xc_select_processor(xc_context *ctx, const xc_named_processor *named, int endian)
+{
+    ctx->processor = named->processor;
+    ctx->mode = named->mode;
+    ctx->revision = named->revision;
+    ctx->variant = named->variant;
+    ctx->big_endian = ((CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC) &&
+                       (endian < 0 ? named->big != 0 : endian != 0)) ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU;
+    ctx->mips_last_flags = 0;
+    ctx->mips_family_add = ctx->mips_family_remove = 0;
+    ctx->m68k_features_remove = 0;
+    ctx->ppc_features_remove = 0;
+    ctx->spu_features_remove = 0;
+    ctx->ppc_vle = ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u);
+}
+
+/* Track the selected architecture while collecting lines so PPC/SPU # comments
+ * and numeric SPU labels are recognized before statement evaluation. */
+static void xc_parse_processor_context(xc_context *ctx, const char *text)
+{
+    char directive[16], name[64];
+    const char *start = text, *end, *comma;
+    const xc_named_processor *named;
+    size_t length;
+    int endian, consumed = 0;
+    while (isspace((unsigned char)*start)) ++start;
+    end = start;
+    if (xc_name_first(*end))
+        while (xc_name_char(*end)) ++end;
+    else
+        while (isdigit((unsigned char)*end)) ++end;
+    if (*end == ':') start = end + 1;
+    if (sscanf(start, "%15s %n", directive, &consumed) != 1 || (!xc_equal(directive, "processor") && !xc_equal(directive, "cpu"))) return;
+    start += consumed;
+    length = strcspn(start, " \t\r\n;#/");
+    if (!length) return;
+    if (length >= sizeof(name)) length = sizeof(name) - 1;
+    memcpy(name, start, length);
+    name[length] = 0;
+    named = xc_find_processor(name, &endian);
+    if (named) {
+        ctx->processor = named->processor;
+        return;
+    }
+    comma = strchr(start, ',');
+    if (comma && (size_t)(comma - start) < 256) {
+        char expression[256];
+        uint64_t processor;
+        xc_context trial = *ctx;
+        xxasm_error error = {0};
+        memcpy(expression, start, (size_t)(comma - start));
+        expression[comma - start] = 0;
+        trial.error = &error;
+        trial.unresolved = false;
+        if (xc_eval(&trial, expression, &processor) && !trial.unresolved && processor <= UINT32_MAX) ctx->processor = (cdisasm_cpu_id)processor;
+    }
+}
+
+static int xc_processor(xc_context *ctx, char *text)
+{
+    int endian;
+    const xc_named_processor *named = xc_find_processor(text, &endian);
+    if (named) {
+        xc_select_processor(ctx, named, endian);
+    } else {
+        char *parts[4];
+        uint64_t cpu, mode, revision = 0, variant = 0;
+        int count = xc_split(text, parts, 4);
+        if (count < 2 || !xc_eval(ctx, parts[0], &cpu) || !xc_eval(ctx, parts[1], &mode) || (count > 2 && !xc_eval(ctx, parts[2], &revision)) ||
+            (count > 3 && !xc_eval(ctx, parts[3], &variant)))
+            return xc_error(ctx, "processor requires a known name (x86, x64, arm, thumb, arm64, mips32r2, ...) or CPU_ID, MODE[, REVISION[, ENCODING]]");
+        if (cpu > UINT32_MAX || mode > UINT32_MAX || revision > UINT32_MAX || variant > UINT32_MAX || ctx->unresolved)
+            return xc_error(ctx, "processor ID, mode, revision and encoding must be known 32-bit constants");
+        ctx->processor = (cdisasm_cpu_id)cpu;
+        ctx->mode = (uint32_t)mode;
+        ctx->revision = (uint32_t)revision;
+        ctx->variant = (uint32_t)variant;
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS)
+            ctx->big_endian = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU;
+        ctx->m68k_features_remove = 0;
+        ctx->ppc_features_remove = 0;
+        ctx->spu_features_remove = 0;
+        ctx->ppc_vle =
+            ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u);
+        ctx->mips_last_flags = 0;
+        ctx->mips_family_add = ctx->mips_family_remove = 0;
+    }
+    return xc_processor_valid(ctx);
+}
+
+static int xc_verify_instruction(xc_context *ctx)
+{
+    cdisasm_decode_flags flags;
+    union {
+        cdisasm_x86_instruction x86;
+        cdisasm_arm_instruction arm;
+    } decoded;
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
+        /* ARM flags are stream properties (big endian / inside IT), not
+         * opcode capability enables. CPU capabilities are checked by decode.
+         * Our output is little endian and never inside an IT block. */
+        cdisasm_decode_flags_reset(&flags);
+    } else if (cdisasm_cpu_decode_flag_mask(ctx->processor, ctx->mode, &flags) != CDISASM_STATUS_OK) return xc_error(ctx, "invalid processor/mode combination");
+    if (cdisasm_decode(ctx->processor, ctx->mode, ctx->bytes, ctx->size, ctx->pc, &flags, &decoded) != ctx->size) {
+        cdisasm_status status = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM ? decoded.arm.last_error_id : decoded.x86.last_error_id;
+        return xc_error(ctx, "instruction is unavailable for this processor or encoding (%s)", cdisasm_status_string(status));
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM && (decoded.arm.instruction_flags & CDISASM_ARM_INSTRUCTION_FLAG_ILLEGAL))
+        return xc_error(ctx, "instruction operands are illegal or unpredictable for this processor");
+    return 1;
+}
+
+/* The small scalar encoder must not mistake a catalog register for a forward
+ * symbol during layout (for example, mov rax,cr3 as mov rax,immediate). */
+static bool xc_x86_catalog_operand(const xc_instruction *instruction)
+{
+    size_t i;
+    for (i = 0; i < instruction->count; ++i) {
+        const char *p = instruction->operands[i];
+        while (*p) {
+            char token[32];
+            size_t length = 0;
+            if (!isalpha((unsigned char)*p)) {
+                ++p;
+                continue;
+            }
+            do {
+                if (length + 1 < sizeof(token)) token[length++] = (char)tolower((unsigned char)*p);
+                ++p;
+            } while (isalnum((unsigned char)*p) || *p == '_');
+            token[length] = 0;
+            if ((!strncmp(token, "xmm", 3) || !strncmp(token, "ymm", 3) || !strncmp(token, "zmm", 3) || !strncmp(token, "bnd", 3) || !strncmp(token, "tmm", 3)) &&
+                isdigit((unsigned char)token[3]))
+                return true;
+            if ((!strncmp(token, "mm", 2) || !strncmp(token, "cr", 2) || !strncmp(token, "dr", 2)) && isdigit((unsigned char)token[2])) return true;
+            if (!strncmp(token, "st", 2) && (isdigit((unsigned char)token[2]) || !token[2])) return true;
+            if (token[0] == 'k' && isdigit((unsigned char)token[1])) return true;
+            if (token[0] == 'r' && isdigit((unsigned char)token[1]) && strtoul(token + 1, NULL, 10) >= 16) return true;
+            if (xc_equal(token, "es") || xc_equal(token, "cs") || xc_equal(token, "ss") || xc_equal(token, "ds") || xc_equal(token, "fs") || xc_equal(token, "gs"))
+                return true;
+        }
+    }
+    return false;
+}
+
+static int xc_statement(xc_context *ctx, char *text, const char *original_text);
+
+/* GNU assembler directives. Returns 1/0 when handled, -1 when not a directive. */
+static int xc_gnu_directive(xc_context *ctx, const char *word, char *text, const char *original_text)
+{
+    static const char *const ignored[] = {".text",      ".data",    ".bss",       ".rdata",    ".rodata", ".section",       ".previous", ".globl", ".global", ".local",
+                                          ".weak",      ".hidden",  ".protected", ".extern",   ".ent",    ".end",           ".aent",     ".type",  ".size",   ".file",
+                                          ".ident",     ".option",  ".module",    ".abicalls", ".nan",    ".gnu_attribute", ".frame",    ".mask",  ".fmask",  ".cpload",
+                                          ".cprestore", ".cpsetup", ".loc",       ".insn",     ".nop"};
+    char buffer[1200];
+    size_t i;
+    bool mips = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS;
+    for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); ++i)
+        if (xc_equal(word, ignored[i])) return 1;
+    if (!strncmp(word, ".cfi_", 5)) return 1;
+    if (xc_equal(word, ".byte")) return xc_data(ctx, text, 1, 0);
+    if (xc_equal(word, ".half") || xc_equal(word, ".hword") || xc_equal(word, ".short") || xc_equal(word, ".2byte")) return xc_data(ctx, text, 2, 0);
+    if (xc_equal(word, ".word"))
+        return xc_data(ctx, text,
+                       mips || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM ||
+                               (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU)
+                           ? 4
+                           : 2,
+                       0);
+    if (xc_equal(word, ".long") || xc_equal(word, ".int") || xc_equal(word, ".4byte")) return xc_data(ctx, text, 4, 0);
+    if (xc_equal(word, ".dword") || xc_equal(word, ".quad") || xc_equal(word, ".8byte")) return xc_data(ctx, text, 8, 0);
+    if (xc_equal(word, ".ascii")) return xc_data(ctx, text, 1, 0);
+    if (xc_equal(word, ".asciiz") || xc_equal(word, ".asciz") || xc_equal(word, ".string")) {
+        snprintf(buffer, sizeof(buffer), "%s, 0", text);
+        return xc_data(ctx, buffer, 1, 0);
+    }
+    if (xc_equal(word, ".space") || xc_equal(word, ".skip") || xc_equal(word, ".zero")) {
+        char *parts[2];
+        char copy[1024];
+        int count;
+        snprintf(copy, sizeof(copy), "%s", text);
+        count = xc_split(copy, parts, 2);
+        if (count < 1) return xc_error(ctx, "%s requires a size", word);
+        snprintf(buffer, sizeof(buffer), "db (%s) dup (%s)", parts[0], count == 2 ? parts[1] : "0");
+        return xc_statement(ctx, buffer, original_text);
+    }
+    if (xc_equal(word, ".align") || xc_equal(word, ".p2align") || xc_equal(word, ".balign")) {
+        char *parts[2];
+        char copy[1024];
+        int count;
+        /* Bytes on x86 and M68K (GNU), a power of two on MIPS and Arm. */
+        bool exponent = xc_equal(word, ".p2align") || (xc_equal(word, ".align") && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_X86 &&
+                                                       CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_M68K);
+        snprintf(copy, sizeof(copy), "%s", text);
+        count = xc_split(copy, parts, 2);
+        if (count < 1) return xc_error(ctx, "%s requires an alignment", word);
+        if (exponent) snprintf(buffer, sizeof(buffer), "align 1 << (%s)%s%s", parts[0], count == 2 ? ", " : "", count == 2 ? parts[1] : "");
+        else snprintf(buffer, sizeof(buffer), "align %s%s%s", parts[0], count == 2 ? ", " : "", count == 2 ? parts[1] : "");
+        return xc_statement(ctx, buffer, original_text);
+    }
+    if (xc_equal(word, ".even")) return xc_statement(ctx, (char[]){"align 2"}, original_text);
+    if (xc_equal(word, ".org")) {
+        snprintf(buffer, sizeof(buffer), "org %s", text);
+        return xc_statement(ctx, buffer, original_text);
+    }
+    if (xc_equal(word, ".set")) {
+        char option[64];
+        int endian;
+        if (!mips) return xc_error(ctx, ".set options apply to MIPS processors");
+        snprintf(option, sizeof(option), "%s", text);
+        for (i = 0; option[i]; ++i) option[i] = (char)tolower((unsigned char)option[i]);
+        if (!strcmp(option, "noat")) ctx->mips_noat = true;
+        else if (!strcmp(option, "at")) ctx->mips_noat = false;
+        else if (!strcmp(option, "noreorder")) ctx->mips_reorder = false;
+        else if (!strcmp(option, "reorder")) ctx->mips_reorder = true;
+        else if (!strcmp(option, "micromips") || !strcmp(option, "mips16") || !strcmp(option, "nomicromips") || !strcmp(option, "nomips16")) {
+            snprintf(buffer, sizeof(buffer), "isa %s", option[0] == 'n' && option[1] == 'o' ? "standard" : option);
+            return xc_statement(ctx, buffer, original_text);
+        } else if (!strcmp(option, "push") || !strcmp(option, "pop") || !strcmp(option, "nomacro") || !strcmp(option, "macro") || !strcmp(option, "volatile") ||
+                   !strcmp(option, "novolatile") || !strcmp(option, "move") || !strcmp(option, "nomove") || !strcmp(option, "hardfloat") ||
+                   !strcmp(option, "softfloat") || !strncmp(option, "fp=", 3) || !strcmp(option, "oddspreg") || !strcmp(option, "nooddspreg") ||
+                   !strcmp(option, "insn32") || !strcmp(option, "noinsn32")) {
+            /* Accepted for compatibility; no effect on xxasm's encodings. */
+        } else if (!strncmp(option, "arch=", 5) || !strncmp(option, "mips", 4)) {
+            const xc_named_processor *named = xc_find_processor(option[0] == 'a' ? option + 5 : option, &endian);
+            bool big = ctx->big_endian;
+            uint32_t variant = ctx->variant;
+            if (!named || CDISASM_CPU_GROUP_OF(named->processor) != CDISASM_CPU_GROUP_MIPS) return xc_error(ctx, "unknown MIPS ISA in .set %s", option);
+            xc_select_processor(ctx, named, endian);
+            if (endian < 0) ctx->big_endian = big;
+            if (named->variant == 0) ctx->variant = variant;
+            return xc_processor_valid(ctx);
+        } else return xc_error(ctx, "unsupported .set option '%s'", option);
+        return 1;
+    }
+    return -1;
+}
+
+static int xc_statement(xc_context *ctx, char *text, const char *original_text)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    char *word = xc_word(&text);
+    xc_instruction instruction;
+    memset(&instruction, 0, sizeof(instruction));
+    instruction.nd = -1;
+    instruction.original_text = original_text;
+    if (!*word) return 1;
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
+        /* GNU MIPS: '#' starts a comment (outside strings). */
+        char *p = text, quote = 0;
+        for (; *p; ++p) {
+            if (quote) {
+                if (*p == '\\' && p[1]) ++p;
+                else if (*p == quote) quote = 0;
+            } else if (*p == '"' || *p == '\'') quote = *p;
+            else if (*p == '#') {
+                *p = 0;
+                break;
+            }
+        }
+        text = xc_trim(text);
+        if (word[0] == '#') return 1;
+    }
+    if (word[0] == '.') {
+        int handled = xc_gnu_directive(ctx, word, text, original_text);
+        if (handled >= 0) return handled;
+    }
+    if (xc_equal(word, "org")) {
+        uint64_t origin;
+        if (program->org_seen || program->offset) return xc_error(ctx, "org must appear once before output");
+        if (!xc_eval(ctx, text, &origin)) return 0;
+        if (ctx->unresolved) return xc_error(ctx, "org requires a known expression");
+        program->origin = origin;
+        program->org_seen = true;
+        ctx->pc = origin;
+        return 1;
+    }
+    if (xc_equal(word, "processor") || xc_equal(word, "cpu")) return xc_processor(ctx, text);
+    if (xc_equal(word, "bits")) {
+        uint64_t bits;
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_X86 && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_PPC &&
+            CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPU)
+            return xc_error(ctx, "bits applies to x86, PPC or SPU processors");
+        if (!xc_eval(ctx, text, &bits)) return 0;
+        if (bits != 16 && bits != 32 && bits != 64) return xc_error(ctx, "bits must be 16, 32 or 64");
+        ctx->mode = (uint32_t)bits;
+        return xc_processor_valid(ctx);
+    }
+    if (xc_equal(word, "encoding")) {
+        if (xc_equal(text, "shortest") || xc_equal(text, "short")) ctx->encoding = XXASM_ENCODING_SHORTEST;
+        else if (xc_equal(text, "longest") || xc_equal(text, "long")) ctx->encoding = XXASM_ENCODING_LONGEST;
+        else return xc_error(ctx, "encoding requires shortest or longest");
+        return 1;
+    }
+    if (xc_equal(word, "endian")) {
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_PPC &&
+            CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPU)
+            return xc_error(ctx, "endian applies to MIPS, PPC or SPU data");
+        if (xc_equal(text, "big") || xc_equal(text, "be")) ctx->big_endian = true;
+        else if (xc_equal(text, "little") || xc_equal(text, "le")) ctx->big_endian = false;
+        else return xc_error(ctx, "endian requires big or little");
+        return 1;
+    }
+    if (xc_equal(word, "family")) return xc_mips_family_directive(ctx, text, true);
+    if (xc_equal(word, "nofamily")) return xc_mips_family_directive(ctx, text, false);
+    if (xc_equal(word, "isa")) {
+        uint32_t saved = ctx->variant;
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS) return xc_error(ctx, "isa applies to MIPS processors");
+        if (xc_equal(text, "standard") || xc_equal(text, "mips")) ctx->variant = 0;
+        else if (xc_equal(text, "mips16")) ctx->variant = 1;
+        else if (xc_equal(text, "micromips")) ctx->variant = 2;
+        else if (xc_equal(text, "nanomips")) ctx->variant = 3;
+        else return xc_error(ctx, "isa requires standard, mips16, micromips or nanomips");
+        if (saved != ctx->variant) ctx->mips_last_flags = 0;
+        return xc_processor_valid(ctx);
+    }
+    if (xc_equal(word, "db") || xc_equal(word, "dw") || xc_equal(word, "dd") || xc_equal(word, "dq") || xc_equal(word, "align")) ctx->mips_last_flags = 0;
+    if (xc_equal(word, "db")) return xc_data(ctx, text, 1, 0);
+    if (xc_equal(word, "dw")) return xc_data(ctx, text, 2, 0);
+    if (xc_equal(word, "dd")) return xc_data(ctx, text, 4, 0);
+    if (xc_equal(word, "dq")) return xc_data(ctx, text, 8, 0);
+    /* MIPS Release 6 ALIGN rd, rs, rt, bp is an instruction, not the directive. */
+    if (xc_equal(word, "align") && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS && xc_trim(text)[0] == '$') {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid operands");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_encode_mips(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (xc_equal(word, "align")) {
+        char *parts[2];
+        int count = xc_split(text, parts, 2);
+        uint64_t alignment, fill = 0;
+        size_t padding;
+        uint8_t byte;
+        if (count < 1 || !xc_eval(ctx, parts[0], &alignment)) return xc_error(ctx, "invalid align directive");
+        if (count == 2 && !xc_eval(ctx, parts[1], &fill)) return 0;
+        if (!alignment || (alignment & (alignment - 1)) || alignment > program->options.max_output_size || fill > 255 || ctx->unresolved)
+            return xc_error(ctx, "align requires known power-of-two boundary and byte fill");
+        padding = (size_t)((UINT64_C(0) - ctx->pc) & (alignment - 1));
+        byte = (uint8_t)fill;
+        if (program->output) {
+            while (padding--)
+                if (!xc_append(ctx, &byte, 1)) return 0;
+            return 1;
+        }
+        return xc_grow(ctx, padding);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_encode_mips(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) {
+        int count;
+        if (xc_equal(word, "dpcompare") || xc_equal(word, "mfc")) return xc_spu_option(ctx, word, text);
+        count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid SPU operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_spu_processor_valid(ctx) || !xc_encode_spu(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC) {
+#if XXASM_ENABLE_PPC
+        if (xc_equal(word, ".vle") || xc_equal(word, "vle")) {
+            if (!(cdisasm_ppc_cpu_features(ctx->processor) & CDISASM_PPC_FEATURE_VLE)) return xc_error(ctx, "selected PPC profile has no VLE facility");
+            if (!*text || xc_equal(text, "on")) ctx->ppc_vle = true;
+            else if (xc_equal(text, "off")) ctx->ppc_vle = false;
+            else return xc_error(ctx, "VLE directive requires on or off");
+            return 1;
+        }
+        if (xc_equal(word, "fpu") || xc_equal(word, "vmx") || xc_equal(word, "vsx") || xc_equal(word, "ps") || xc_equal(word, "spe") || xc_equal(word, "qpx")) {
+            uint64_t feature = xc_equal(word, "fpu")   ? CDISASM_PPC_FEATURE_FPU
+                               : xc_equal(word, "vmx") ? CDISASM_PPC_FEATURE_VMX
+                               : xc_equal(word, "vsx") ? CDISASM_PPC_FEATURE_VSX
+                               : xc_equal(word, "ps")  ? CDISASM_PPC_FEATURE_PS
+                               : xc_equal(word, "spe") ? CDISASM_PPC_FEATURE_SPE
+                                                       : CDISASM_PPC_FEATURE_QPX;
+            if (!(cdisasm_ppc_cpu_features(ctx->processor) & feature)) return xc_error(ctx, "PPC %s facility is unavailable on this profile", word);
+            if (xc_equal(text, "on")) ctx->ppc_features_remove &= ~feature;
+            else if (xc_equal(text, "off")) ctx->ppc_features_remove |= feature;
+            else return xc_error(ctx, "PPC %s requires on or off", word);
+            return 1;
+        }
+#endif
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid PPC operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_ppc_processor_valid(ctx) || !xc_encode_ppc(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K) {
+        int count;
+        /* Motorola data directives: dc.b/w/l, ds.b/w/l, even. */
+        if ((word[0] == 'd' || word[0] == 'D') && (word[1] == 'c' || word[1] == 'C' || word[1] == 's' || word[1] == 'S') && word[2] == '.' && word[3] && !word[4]) {
+            char unit = (char)tolower((unsigned char)word[3]);
+            unsigned bytes = unit == 'b' ? 1u : unit == 'w' ? 2u : unit == 'l' ? 4u : 0u;
+            if (!bytes) return xc_error(ctx, "%s: size must be .b, .w or .l", word);
+            if (word[1] == 'c' || word[1] == 'C') return xc_data(ctx, text, bytes, 0);
+            {
+                char buffer[1100];
+                snprintf(buffer, sizeof(buffer), "db (%s) * %u dup (0)", text, bytes);
+                return xc_statement(ctx, buffer, original_text);
+            }
+        }
+        if (xc_equal(word, "even")) return xc_statement(ctx, (char[]){"align 2"}, original_text);
+        if (xc_equal(word, "fpu") || xc_equal(word, "pmmu")) {
+            if (xc_equal(text, "on") || !*text) return xc_m68k_option(ctx, word, true);
+            if (xc_equal(text, "off")) return xc_m68k_option(ctx, word, false);
+            return xc_error(ctx, "%s requires on or off", word);
+        }
+        /* ColdFire units; `mac` without on/off is the instruction. */
+        if ((xc_equal(word, "mac") || xc_equal(word, "emac")) && (xc_equal(text, "on") || xc_equal(text, "off")))
+            return xc_m68k_option(ctx, word, xc_equal(text, "on") != 0);
+        count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_encode_m68k(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    for (;;) {
+        if (xc_equal(word, "{load}")) instruction.direction = 1;
+        else if (xc_equal(word, "{store}")) instruction.direction = 2;
+        else if (xc_equal(word, "{rex}") || xc_equal(word, "rex")) instruction.rex = true;
+        else if (xc_equal(word, "a16")) instruction.address_size = 16;
+        else if (xc_equal(word, "a32")) instruction.address_size = 32;
+        else if (xc_equal(word, "a64")) instruction.address_size = 64;
+        else if (xc_equal(word, "o16")) instruction.operand_size = 16;
+        else if (xc_equal(word, "o32")) instruction.operand_size = 32;
+        else if (xc_equal(word, "o64")) instruction.operand_size = 64;
+        else if (xc_equal(word, "{legacy}")) instruction.encoding_space = 1;
+        else if (xc_equal(word, "{vex}")) instruction.encoding_space = 2;
+        else if (xc_equal(word, "{evex}")) instruction.encoding_space = 3;
+        else if (xc_equal(word, "{xop}")) instruction.encoding_space = 4;
+        else if (xc_equal(word, "{rex2}")) instruction.encoding_space = 5;
+        else if (xc_equal(word, "{nd}")) instruction.nd = 1;
+        else if (xc_equal(word, "{no-nd}")) instruction.nd = 0;
+        else if (xc_equal(word, "{nf}")) instruction.nf = true;
+        else if (xc_equal(word, "{zu}")) instruction.zu = true;
+        else if (xc_equal(word, "lock")) instruction.lock = 1;
+        else if (xc_equal(word, "bnd")) {
+            instruction.repeat = 2;
+            instruction.width = 2;
+        } else if (xc_equal(word, "notrack")) instruction.segment = 0x3e;
+        else if (xc_equal(word, "rep") || xc_equal(word, "repe") || xc_equal(word, "repz")) instruction.repeat = 3;
+        else if (xc_equal(word, "repne") || xc_equal(word, "repnz")) instruction.repeat = 2;
+        else if (xc_equal(word, "es")) instruction.segment = 0x26;
+        else if (xc_equal(word, "cs")) instruction.segment = 0x2e;
+        else if (xc_equal(word, "ss")) instruction.segment = 0x36;
+        else if (xc_equal(word, "ds")) instruction.segment = 0x3e;
+        else if (xc_equal(word, "fs")) instruction.segment = 0x64;
+        else if (xc_equal(word, "gs")) instruction.segment = 0x65;
+        else if (xc_equal(word, "short")) instruction.width = 1;
+        else if (xc_equal(word, "long") || xc_equal(word, "near")) instruction.width = 2;
+        else break;
+        word = xc_word(&text);
+        if (!*word) return xc_error(ctx, "missing instruction after encoding prefix");
+    }
+    {
+        char *suffix = strrchr(word, '.');
+        if (suffix) {
+            if (xc_equal(suffix, ".short") || xc_equal(suffix, ".n")) {
+                instruction.width = 1;
+                *suffix = 0;
+            } else if (xc_equal(suffix, ".long") || xc_equal(suffix, ".w")) {
+                instruction.width = 2;
+                *suffix = 0;
+            }
+        }
+    }
+    /* NASM-style branch operands: jmp short label / jmp near label. */
+    {
+        char *end = text;
+        char saved;
+        while (*end && !isspace((unsigned char)*end)) ++end;
+        saved = *end;
+        *end = 0;
+        if (xc_equal(text, "short")) instruction.width = 1;
+        else if (xc_equal(text, "near")) instruction.width = 2;
+        else {
+            *end = saved;
+            end = NULL;
+        }
+        if (end) {
+            *end = saved;
+            text = xc_trim(end);
+        }
+    }
+    instruction.mnemonic = word;
+    {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid operands (unbalanced syntax or too many operands)");
+        instruction.count = (size_t)count;
+    }
+    if (!xc_processor_valid(ctx)) return 0;
+    ctx->size = 0;
+    ctx->catalog_verified = false;
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_X86) {
+        xc_context trial = *ctx;
+        xxasm_error trial_error = {0};
+        bool extra_prefix = instruction.lock || instruction.repeat || instruction.segment || instruction.operand_size || instruction.encoding_space ||
+                            instruction.nd != -1 || instruction.nf || instruction.zu;
+        bool extra_operand = xc_x86_catalog_operand(&instruction);
+        int encoded = 0;
+        trial.error = &trial_error;
+        if (instruction.rex && ctx->mode != 64) return xc_error(ctx, "REX prefix requires x86-64 mode");
+        if (!extra_prefix && !extra_operand) encoded = xc_encode_x86(&trial, &instruction);
+        if (encoded) {
+            memcpy(ctx->bytes, trial.bytes, trial.size);
+            ctx->size = trial.size;
+            ctx->unresolved = trial.unresolved;
+        } else {
+#if XXASM_USE_EXTRA_OPCODES
+            int extra = xc_encode_x86_extra(ctx, &instruction);
+            if (extra == 0) return 0;
+            if (extra < 0) {
+                if (extra_prefix || extra_operand) return xc_error(ctx, "no matching x86 form for requested prefixes and operands: %s", word);
+                if (ctx->error) *ctx->error = trial_error;
+                return 0;
+            }
+#else
+            if (extra_prefix || extra_operand) return xc_error(ctx, "instruction requires XXASM_USE_EXTRA_OPCODES");
+            if (ctx->error) *ctx->error = trial_error;
+            return 0;
+#endif
+        }
+        if (ctx->size > 15) return xc_error(ctx, "x86 instruction exceeds 15 bytes");
+    } else {
+        xc_context trial = *ctx;
+        xxasm_error trial_error = {0};
+        if (instruction.direction || instruction.rex || instruction.address_size || instruction.lock || instruction.repeat || instruction.segment ||
+            instruction.operand_size || instruction.encoding_space || instruction.nd != -1 || instruction.nf || instruction.zu)
+            return xc_error(ctx, "x86 encoding prefix used with ARM");
+        if (ctx->final && (ctx->pc & (ctx->mode == CDISASM_ARM_MODE_T32 ? 1u : 3u))) return xc_error(ctx, "ARM instruction address is misaligned");
+        trial.error = &trial_error;
+        if (xc_encode_arm(&trial, &instruction)) {
+            memcpy(ctx->bytes, trial.bytes, trial.size);
+            ctx->size = trial.size;
+            ctx->unresolved = trial.unresolved;
+        } else {
+#if XXASM_USE_EXTRA_OPCODES
+            int extra = xc_encode_arm_extra(ctx, &instruction);
+            if (extra == 0) return 0;
+            if (extra < 0) {
+                if (ctx->error) *ctx->error = trial_error;
+                return 0;
+            }
+#else
+            if (ctx->error) *ctx->error = trial_error;
+            return 0;
+#endif
+        }
+    }
+    if (ctx->final && !ctx->catalog_verified && !xc_verify_instruction(ctx)) return 0;
+    return xc_append(ctx, ctx->bytes, ctx->size);
+}
+
+static int xc_pass(xc_context *ctx, xc_program *program)
+{
+    size_t index;
+    program->offset = 0;
+    program->origin = program->options.origin;
+    program->org_seen = false;
+    program->changed = false;
+    ctx->pc = program->origin;
+    ctx->processor = program->options.processor;
+    ctx->mode = program->options.mode;
+    ctx->encoding = program->options.encoding;
+    ctx->revision = program->options.revision;
+    ctx->variant = program->options.variant;
+    ctx->big_endian = (program->options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
+    ctx->ppc_vle = (program->options.flags & XXASM_FLAG_PPC_VLE) != 0;
+    ctx->mips_last_flags = 0;
+    ctx->mips_family_add = ctx->mips_family_remove = 0;
+    ctx->mips_noat = false;
+    ctx->mips_reorder = false;
+    ctx->m68k_features_remove = 0;
+    ctx->ppc_features_remove = 0;
+    ctx->spu_features_remove = 0;
+    for (index = 0; index < program->count; ++index) {
+        xc_line *line = &program->lines[index];
+        size_t begin = program->offset;
+        uint64_t value = ctx->pc;
+        char *copy;
+        ctx->line = line->number;
+        ctx->unresolved = false;
+        ctx->previous_size = line->size;
+        if (line->equ && !xc_eval(ctx, line->body, &value)) return 0;
+        if (line->symbol != SIZE_MAX) {
+            xc_symbol *symbol = &program->symbols[line->symbol];
+            bool known = !ctx->unresolved;
+            if (known != symbol->known || (known && value != symbol->value)) program->changed = true;
+            symbol->value = value;
+            symbol->known = known;
+        }
+        if (!line->equ && *line->body) {
+            copy = xc_copy_n(line->body, strlen(line->body));
+            if (!copy) return xc_error(ctx, "out of memory");
+            if (!xc_statement(ctx, copy, line->body)) {
+                xx_mem_free(copy);
+                return 0;
+            }
+            xx_mem_free(copy);
+        }
+        if (program->offset - begin != line->size) program->changed = true;
+        line->size = program->offset - begin;
+    }
+    return 1;
+}
+
+static void xc_program_free(xc_program *program)
+{
+    size_t index;
+    for (index = 0; index < program->count; ++index) xx_mem_free(program->lines[index].body);
+    for (index = 0; index < program->symbol_count; ++index) xx_mem_free(program->symbols[index].name);
+    xx_mem_free(program->lines);
+    xx_mem_free(program->symbols);
+    xx_mem_free(program->output);
+}
+
+void xxasm_options_init(xxasm_options *options)
+{
+    if (!options) return;
+    memset(options, 0, sizeof(*options));
+    options->processor = CDISASM_CPU_X86;
+    options->mode = CDISASM_MODE_32;
+    options->encoding = XXASM_ENCODING_SHORTEST;
+    options->max_output_size = XC_DEFAULT_LIMIT;
+}
+
+int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+{
+    xc_program program;
+    xc_context ctx;
+    unsigned pass;
+    int ok = 0;
+    size_t size;
+    memset(&program, 0, sizeof(program));
+    memset(&ctx, 0, sizeof(ctx));
+    if (error) memset(error, 0, sizeof(*error));
+    if (result) memset(result, 0, sizeof(*result));
+    ctx.error = error;
+    ctx.evaluate = xc_evaluate;
+    ctx.user = &program;
+    xxasm_options_init(&program.options);
+    if (options) program.options = *options;
+    if (!program.options.max_output_size) program.options.max_output_size = XC_DEFAULT_LIMIT;
+    ctx.processor = program.options.processor;
+    ctx.mode = program.options.mode;
+    ctx.revision = program.options.revision;
+    ctx.variant = program.options.variant;
+    ctx.big_endian = (program.options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
+    ctx.ppc_vle = (program.options.flags & XXASM_FLAG_PPC_VLE) != 0;
+    if (!source || !result) return xc_error(&ctx, "source and result are required");
+    if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
+    if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
+    if (!xc_processor_valid(&ctx) || !xc_parse(&ctx, &program, source)) goto done;
+    for (pass = 0; pass < XC_PASS_LIMIT; ++pass) {
+        if (!xc_pass(&ctx, &program)) goto done;
+        if (!program.changed) break;
+    }
+    if (pass == XC_PASS_LIMIT) {
+        xc_error(&ctx, "layout did not converge after 128 passes");
+        goto done;
+    }
+    size = program.offset;
+    if (size) {
+        program.output = (uint8_t *)xx_mem_alloc(size);
+        if (!program.output) {
+            xc_error(&ctx, "out of memory");
+            goto done;
+        }
+    }
+    /* Re-emission may never exceed the measured capacity. */
+    program.capacity = size;
+    ctx.final = true;
+    if (!xc_pass(&ctx, &program)) goto done;
+    if (program.changed || program.offset != size) {
+        xc_error(&ctx, "layout changed during final emission");
+        goto done;
+    }
+    result->data = program.output;
+    result->size = size;
+    result->origin = program.origin;
+    program.output = NULL;
+    ok = 1;
+done:
+    xc_mips_release(&ctx);
+    xc_program_free(&program);
+    return ok;
+}
+
+int xxasm_assemble_io(xx_io_device *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+{
+    size_t size = 0, capacity = 4096;
+    char *text;
+    xc_context ctx;
+    int ok;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.error = error;
+    if (error) memset(error, 0, sizeof(*error));
+    if (result) memset(result, 0, sizeof(*result));
+    if (!source || !result) return xc_error(&ctx, "source device and result are required");
+    text = (char *)xx_mem_alloc(capacity + 1);
+    if (!text) return xc_error(&ctx, "out of memory");
+    for (;;) {
+        ssize_t received;
+        if (size == capacity) {
+            char *grown;
+            if (capacity == XC_SOURCE_LIMIT) {
+                char extra;
+                received = xx_io_read(source, &extra, 1);
+                if (!received) break;
+                xc_error(&ctx, received < 0 ? "source read failed" : "source exceeds 16 MiB limit");
+                xx_mem_free(text);
+                return 0;
+            }
+            capacity = capacity < XC_SOURCE_LIMIT / 2 ? capacity * 2 : XC_SOURCE_LIMIT;
+            grown = (char *)xx_mem_realloc(text, capacity + 1);
+            if (!grown) {
+                xc_error(&ctx, "out of memory");
+                xx_mem_free(text);
+                return 0;
+            }
+            text = grown;
+        }
+        received = xx_io_read(source, text + size, capacity - size);
+        if (received < 0 || (size_t)received > capacity - size) {
+            xc_error(&ctx, "source read failed");
+            xx_mem_free(text);
+            return 0;
+        }
+        if (!received) break;
+        if (memchr(text + size, 0, (size_t)received)) {
+            xc_error(&ctx, "NUL byte in assembly source");
+            xx_mem_free(text);
+            return 0;
+        }
+        size += (size_t)received;
+    }
+    text[size] = 0;
+    ok = xxasm_assemble(text, options, result, error);
+    xx_mem_free(text);
+    return ok;
+}
+
+int xxasm_result_write(const xxasm_result *result, xx_io_device *output, xxasm_error *error)
+{
+    size_t offset = 0;
+    xc_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.error = error;
+    if (error) memset(error, 0, sizeof(*error));
+    if (!result || !output || (result->size && !result->data)) return xc_error(&ctx, "valid result and output device are required");
+    while (offset < result->size) {
+        ssize_t written = xx_io_write(output, result->data + offset, result->size - offset);
+        if (written <= 0 || (size_t)written > result->size - offset) return xc_error(&ctx, "output write failed");
+        offset += (size_t)written;
+    }
+    return 1;
+}
+
+void xxasm_result_free(xxasm_result *result)
+{
+    if (result) {
+        xx_mem_free(result->data);
+        memset(result, 0, sizeof(*result));
+    }
+}
+
+const char *xxasm_version_string(void)
+{
+    return XXASM_VERSION_STRING;
+}
+
+int xxasm_has_extra_opcodes(void)
+{
+    return XXASM_USE_EXTRA_OPCODES;
+}
+
+int xxasm_has_mips(void)
+{
+    return XXASM_ENABLE_MIPS;
+}
+
+int xxasm_has_m68k(void)
+{
+    return XXASM_ENABLE_M68K;
+}
+
+int xxasm_has_ppc(void)
+{
+    return XXASM_ENABLE_PPC;
+}
+
+int xxasm_has_spu(void)
+{
+    return XXASM_ENABLE_SPU;
+}
+
+int xxasm_options_set_processor(xxasm_options *options, const char *name)
+{
+    int endian;
+    const xc_named_processor *named;
+    xc_context ctx;
+    if (!options || !name) return 0;
+    named = xc_find_processor(name, &endian);
+    if (!named) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS && !XXASM_ENABLE_MIPS) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K && !XXASM_ENABLE_M68K) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC && !XXASM_ENABLE_PPC) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU && !XXASM_ENABLE_SPU) return 0;
+    memset(&ctx, 0, sizeof(ctx));
+    xc_select_processor(&ctx, named, endian);
+    options->processor = ctx.processor;
+    options->mode = ctx.mode;
+    options->revision = ctx.revision;
+    options->variant = ctx.variant;
+    options->flags =
+        (options->flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE)) | (ctx.big_endian ? XXASM_FLAG_BIG_ENDIAN : 0u) | (ctx.ppc_vle ? XXASM_FLAG_PPC_VLE : 0u);
+    return 1;
+}
+
+const char *xxasm_processor_name(size_t index, const char **description)
+{
+    if (index >= sizeof(xc_processors) / sizeof(xc_processors[0])) return NULL;
+    if (description) *description = xc_processors[index].description;
+    return xc_processors[index].name;
+}

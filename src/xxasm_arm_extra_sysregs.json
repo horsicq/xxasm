@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_file": "Registers.json",
+  "source_sha256": "7efcc24a885b43b10996d954d401f96f51f6a4230f1e8aae79cd210fb36b45a7",
+  "source_version": {
+    "architecture": "vFATAp1-A",
+    "build": "751",
+    "ref": "2026-03_rel",
+    "schema": "2.8",
+    "timestamp": "2026-03-26 20:28:51"
+  },
+  "source_license": {
+    "copyright": "Copyright (c) 2010-2026 Arm Limited or its affiliates. All rights reserved.",
+    "info": "This document is Non-confidential and licensed under the BSD 3-clause license."
+  },
+  "input_a64_encoding_rows": 1532,
+  "expanded_access_rows": 2997,
+  "named_registers": 1512,
+  "excluded_rows": [
+    {
+      "name": "S3_<op1>_C<Cn>_C<Cm>_<op2>",
+      "operation": "A64.MRS",
+      "reason": "wildcard generic implementation-defined register"
+    },
+    {
+      "name": "S3_<op1>_C<Cn>_C<Cm>_<op2>",
+      "operation": "A64.MSRregister",
+      "reason": "wildcard generic implementation-defined register"
+    }
+  ],
+  "access_operation_counts": {
+    "A64.MRS": 1501,
+    "A64.MSRregister": 1248
+  },
+  "output_sha256": "198f92eb850fa2d0d9f6e8d0c449eb2d49591b2e0e99ed1bc898f453ffad78cd",
+  "contract": "Name convenience table of the complete named MRS/MSR 16-bit field encodings in this source. Access bit1 permits MRS/read and bit2 permits MSR/write. Execution-level permissions and CPU feature availability remain separate. Generic implementation-defined raw syntax remains handled separately."
+}
