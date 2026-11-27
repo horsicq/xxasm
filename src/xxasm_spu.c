@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* SPU encoder: the public cdisasm forms/aliases are the only opcode catalog.
  * IBM SPU ISA v1.2 and Assembly Language Specification v1.6 define the
  * recipes exposed there. Each candidate is decoded and compared as typed

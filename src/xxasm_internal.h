@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 #ifndef XXASM_INTERNAL_H
 #define XXASM_INTERNAL_H
 #include <xxasm/xxasm.h>

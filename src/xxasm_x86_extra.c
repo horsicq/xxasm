@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* Native inverse of cdisasm's normalized x86 operand/field recipes.
  * Every catalog descriptor is retained; byte witnesses are never consulted. */
 #include "xxasm_internal.h"

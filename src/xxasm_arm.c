@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 #include "xxasm_internal.h"
 #include <ctype.h>
 #include <limits.h>

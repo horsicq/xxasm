@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* Motorola 68000-family encoder.
  *
  * There is no instruction catalog of its own: the encoder walks cdisasm's

@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* Direct x86 opcode construction; no external assembler or object format. */
 #include "xxasm_internal.h"
 #include <ctype.h>

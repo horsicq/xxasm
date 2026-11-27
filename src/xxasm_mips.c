@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* MIPS backend: catalog forms, operand placement learned from cdisasm.
  *
  * Every candidate form supplies fixed opcode bits plus probe units (sets of

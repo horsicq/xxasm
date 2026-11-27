@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 #include <xxasm/xxasm.h>
 #include <stdio.h>
 #include <string.h>

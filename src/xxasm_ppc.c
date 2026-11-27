@@ -1,3 +1,5 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com> */
+
 /* PowerPC typed catalog encoder. All opcodes, field slices, constraints and
  * aliases come from cdisasm's public MIT form API; no private or oracle table
  * is included here. Every candidate is decoded under the same profile, mode,
