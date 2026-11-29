@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(xxasm VERSION 0.7.0
+project(xxasm VERSION 0.8.0
     DESCRIPTION "Pure C flat-binary x86, ARM, MIPS, M68K, PowerPC and SPU assembler"
     LANGUAGES C)
 

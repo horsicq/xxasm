@@ -859,6 +859,8 @@ static const xc_named_processor xc_processors[] = {
     {"403gcx", CDISASM_CPU_GROUP_PPC | 41u, 32, 0, 0, 1, "403GCX May1997 integer and MMU profile"},
     {"power", CDISASM_CPU_GROUP_PPC | 42u, 32, 0, 0, 1, "Original RS/6000 POWER"},
     {"power2", CDISASM_CPU_GROUP_PPC | 43u, 32, 0, 0, 1, "Original RS/6000 POWER2"},
+    {"e200z425bn3", CDISASM_CPU_GROUP_PPC | 44u, 32, 0, 0, 1, "MPC5777M e200z425Bn3 VLE, EFPU2, LSP and MPU"},
+    {"e200z710n3", CDISASM_CPU_GROUP_PPC | 45u, 32, 0, 0, 1, "MPC5777M e200z710n3 VLE, EFPU2 and MPU"},
     {"e200z0", CDISASM_CPU_GROUP_PPC | 34u, 32, 0, 0, 1, "e200z0 PowerPC profile"},
     {"e200z0h", CDISASM_CPU_GROUP_PPC | 35u, 32, 0, 0, 1, "e200z0h PowerPC profile"},
     {"e200z3", CDISASM_CPU_GROUP_PPC | 36u, 32, 0, 0, 1, "e200z3 PowerPC profile"},
@@ -875,6 +877,7 @@ static const xc_named_processor xc_processors[] = {
     {"ppc7450", CDISASM_CPU_GROUP_PPC | 7u, 32, 0, 0, 1, NULL},
     {"ppc7455", CDISASM_CPU_GROUP_PPC | 8u, 32, 0, 0, 1, NULL},
     {"ppc750cl", CDISASM_CPU_GROUP_PPC | 9u, 32, 0, 0, 1, NULL},
+#if XXASM_ENABLE_M68K
     {"m68000", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, "Motorola 68000"},
     {"m68k", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, NULL},
     {"m68008", CDISASM_M68K_CPU_68008, 0, 0, 0, 1, "Motorola 68008"},
@@ -910,6 +913,7 @@ static const xc_named_processor xc_processors[] = {
     {"mcf5282", CDISASM_M68K_CPU_CF_ISA_APLUS, CDISASM_M68K_FEATURE_MAC | CDISASM_M68K_FEATURE_EMAC, 0, 0, 1, "ColdFire MCF5282 (ISA_A+, EMAC)"},
     {"mcf5475", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, "ColdFire MCF5475 (V4e)"},
     {"mcf5485", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, NULL},
+#endif
     {"arm", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, "Arm A32"},
     {"arm32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
     {"a32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
@@ -1061,7 +1065,8 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
     ctx->m68k_features_remove = 0;
     ctx->ppc_features_remove = 0;
     ctx->spu_features_remove = 0;
-    ctx->ppc_vle = ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u);
+    ctx->ppc_vle = ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
+                       ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
 }
 
 /* Track the selected architecture while collecting lines so PPC/SPU # comments
@@ -1132,7 +1137,8 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->ppc_features_remove = 0;
         ctx->spu_features_remove = 0;
         ctx->ppc_vle =
-            ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u);
+            ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
+                       ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
         ctx->mips_last_flags = 0;
         ctx->mips_family_add = ctx->mips_family_remove = 0;
     }
@@ -1425,12 +1431,15 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
             else return xc_error(ctx, "VLE directive requires on or off");
             return 1;
         }
-        if (xc_equal(word, "fpu") || xc_equal(word, "vmx") || xc_equal(word, "vsx") || xc_equal(word, "ps") || xc_equal(word, "spe") || xc_equal(word, "qpx")) {
+        if (xc_equal(word, "fpu") || xc_equal(word, "vmx") || xc_equal(word, "vsx") || xc_equal(word, "ps") || xc_equal(word, "spe") || xc_equal(word, "qpx") ||
+            xc_equal(word, "efp") || xc_equal(word, "lsp")) {
             uint64_t feature = xc_equal(word, "fpu")   ? CDISASM_PPC_FEATURE_FPU
                                : xc_equal(word, "vmx") ? CDISASM_PPC_FEATURE_VMX
                                : xc_equal(word, "vsx") ? CDISASM_PPC_FEATURE_VSX
                                : xc_equal(word, "ps")  ? CDISASM_PPC_FEATURE_PS
                                : xc_equal(word, "spe") ? CDISASM_PPC_FEATURE_SPE
+                               : xc_equal(word, "efp") ? CDISASM_PPC_FEATURE_EFP
+                               : xc_equal(word, "lsp") ? CDISASM_PPC_FEATURE_LSP
                                                        : CDISASM_PPC_FEATURE_QPX;
             if (!(cdisasm_ppc_cpu_features(ctx->processor) & feature)) return xc_error(ctx, "PPC %s facility is unavailable on this profile", word);
             if (xc_equal(text, "on")) ctx->ppc_features_remove &= ~feature;

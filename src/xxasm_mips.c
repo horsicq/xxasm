@@ -999,16 +999,34 @@ static int xm_reseed(xc_context *ctx, const xm_solver *prepared, const char *mne
     };
     uint64_t state = prepared->seed ^ UINT64_C(0xd1b54a32d192ed03), free_bits, best[KEEP];
     int best_score[KEEP];
-    unsigned attempt, kept = 0, op, atom, i;
+    unsigned attempt, kept = 0, op, atom, i, list_units[XM_MAX_UNITS], list_count = 0, list_limit = 0;
     const xc_mips_form *form = prepared->form;
+    /* A register-list selector can be rare (MIPS16 SAVE/RESTORE has two
+     * coupled lists). Exhaust the small, decoder-derived selector domain
+     * before random reseeding so every list combination is considered. */
+    for (i = 0; i < prepared->unit_count; ++i) {
+        bool changes_list = false;
+        for (op = 0; op < prepared->seed_view.count; ++op)
+            for (atom = 0; atom < prepared->seed_view.atoms[op]; ++atom)
+                if (prepared->seed_view.open[op][atom] == '{' &&
+                    ((prepared->influence[i] >> (op * XM_MAX_ATOMS + atom)) & 1u)) changes_list = true;
+        if (changes_list) list_units[list_count++] = i;
+    }
+    if (list_count && list_count <= XM_ENUMERATION_BITS) list_limit = 1u << list_count;
     free_bits = ~form->mask & (form->size >= 8 ? ~UINT64_C(0) : ((UINT64_C(1) << (8u * form->size)) - 1u));
-    for (attempt = 0; attempt < 1024; ++attempt) {
-        uint64_t candidate = form->value | (xm_rand(&state) & free_bits);
+    for (attempt = 0; attempt < list_limit + 1024u; ++attempt) {
+        uint64_t candidate;
+        if (attempt < list_limit) {
+            candidate = prepared->seed;
+            for (i = 0; i < list_count; ++i)
+                if ((attempt >> i) & 1u) candidate ^= prepared->units[list_units[i]];
+        } else candidate = form->value | (xm_rand(&state) & free_bits);
         xm_view view;
         xm_target targets[XM_MAX_SLOTS];
         bool compatible = true;
         int score = 0;
         if (!xm_render(prepared->decoder, candidate, form->size, &view) || strcmp(view.mnemonic, prepared->seed_view.mnemonic)) continue;
+        if (count > view.count && !(view.count && view.open[0][1] == '{')) continue;
         if (xm_build_targets(ctx, &view, operands, count, targets, NULL) < 0) continue;
         for (op = 0; op < view.count && compatible; ++op)
             for (atom = 0; atom < view.atoms[op] && compatible; ++atom) {
@@ -1081,7 +1099,10 @@ static int xm_try_form(xc_context *ctx, const xm_decoder *decoder, const xc_mips
         count -= 1u;
     }
     result = xm_solve_prepared(ctx, prepared, operands, count, out, flags, eval_error);
-    if (result == 0 && prepared->polymorphic) result = xm_reseed(ctx, prepared, mnemonic, operands, count, out, flags);
+    /* A selector may add an operand (RDHWR's optional select), so the
+     * primary seed can have the wrong count even without a nonaffine atom. */
+    if ((result == 0 && prepared->polymorphic) || (result < 0 && count != prepared->seed_view.count))
+        result = xm_reseed(ctx, prepared, mnemonic, operands, count, out, flags);
     return result;
 }
 

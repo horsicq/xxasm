@@ -1,5 +1,30 @@
 # xxasm changelog
 
+## 0.8.0 — 2026-11-28
+
+- Release exact MPC5777M `e200z425bn3` and `e200z710n3` profiles with
+  cdisasm 12.20.0: 678 LSP forms, ten manual LSP aliases, 32 scalar-EFP bindings,
+  three MPU operations and 151 SPR records. Both cores use 32-bit VLE with
+  BE instruction storage; data byte order remains independent. Existing
+  profile contracts and public IDs are preserved.
+- The shared catalog has 2,961 forms, 1,522 aliases, 46 profiles, 3,492 SPR
+  records and 43,957 intended pairs in 117 configurations. Of 1,154 new
+  pairs, 1,148 have exact independent witnesses. SPU remains a separate
+  199-form architecture with 587 independently assembled pairs.
+- Retain 43,853 exact assembly pairs, 40 ignored-field equivalences and
+  64 unverified pairs. Strict completeness remains FAIL: all original 58
+  gaps survive, with four new DNH and two signed-LSP-compare pairs. Vendor
+  wrong-byte results, 55 permissive reserved-source acceptances and ten
+  rejected LSP alias spellings remain classified separately.
+- Close the optional M68K-disabled build defect, both missing M68K catalog
+  samples, 96 MIPS audit dispositions and the MIPS16 RESTORE slow-case gap.
+  Preserve typed PPC decode-back, M68K/ColdFire behavior and all other
+  architecture regressions.
+- Publish the current exact-core scope and remaining-source ledger.
+  Numerical failures (18 historical plus 64 POWER10), seven privileged
+  emulator failures and untested physical/native-Windows platforms remain
+  explicit; encoding validation does not establish execution conformance.
+
 ## 0.7.0 — 2026-11-27
 
 - Release the original-A2 additions with cdisasm 12.19.0: zero-immediate `attn`,

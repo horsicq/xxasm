@@ -1,4 +1,4 @@
-# SPU flat-binary assembly — xxasm 0.7.0
+# SPU flat-binary assembly — xxasm 0.8.0
 
 SPU is a separate architecture from PowerPC, using the public cdisasm SPU
 form, alias, profile and channel tables. xxasm constructs each instruction
@@ -153,4 +153,4 @@ and secondary outcome remains retained.
 There is **no SPU execution, numerical or physical-hardware evidence**.
 Independent assembly/decoding and internal round trips establish encoding
 coverage only. SPU's complete declared pair coverage does not waive PPC's
-58 unverified assembly pairs or any of its source/execution gaps.
+64 unverified assembly pairs or any of its source/execution gaps.

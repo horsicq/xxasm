@@ -220,6 +220,9 @@ static int xp_alias(xc_context *ctx, const cdisasm_ppc_alias *a, const xp_source
     } while (0)
 #define CONST(d, n) snprintf(out->operand[d], XP_TEXT, "%u", (unsigned)(n))
     switch (a->kind) {
+        case CDISASM_PPC_ALIAS_IDENTITY:
+            /* Operand validation and typed decode-back use the base form. */
+            break;
         case CDISASM_PPC_ALIAS_WCLR:
             /* Original A2 UM v1.3 section12.4.3 p512. The canonical
              * form/profile check and typed decode-back remain mandatory. */

@@ -1,12 +1,26 @@
 # PowerPC encoding coverage
 
-The released xxasm 0.7.0 backend, with cdisasm 12.19.0, consumes
-2,246 public forms and 1,493 aliases across 44 profiles. Job 15 adds explicit
+Current Job32 evidence is **43,891 exact independent assembly pairs, four
+PNOP equivalence-only pairs and 62 unverified pairs**. Strict completeness
+remains **FAIL / exit 1**. An optional pinned, unmodified Ghidra extension
+supplies the two signed LSP comparison witnesses using only register-class
+prefix adaptation; standard Ghidra PowerPC grammar preserves all 36 verbatim
+`dssall 3` sources. All original rejections and wrong bytes remain recorded.
+The new external sweep matches 16,384/16,384 signed-LSP field combinations.
+The 38 added compiled vectors and optional adapter change no runtime inventory.
+The remaining pairs are ten VLE DNH, four e6500 sync, eight A2 watch and 40
+historical POWER fields. Ten LSP alias spellings remain separately unsupported
+by the tested external assemblers. See the unpublished adapter guide
+`tools/ppc_ghidra_lsp.md` for pins, syntax mapping and reproduction.
+
+Release xxasm 0.8.0 with cdisasm 12.20.0 consumes the Job 30 source inventory:
+2,961 public forms and 1,522 aliases across 46 profiles, with 3,492 SPR name
+records. Job 15 adds explicit
 original `power`/`power2` profiles, historical aliases, five-bit SPR transfers
 and POWER2 quad transfers, separately from the 601 compatibility subset.
 Existing form IDs and CPU ordinals remain unchanged. Historical sections retain their original counts.
-The current catalog inventory covers 42,803 intended pairs in 115 configurations
-and requires 171,212 exact four-style reassemblies per sample. It implements
+The current catalog inventory covers 43,957 intended pairs in 117 configurations
+and requires 175,828 exact four-style reassemblies per sample. It implements
 classic 32-bit PowerPC profiles `ppc32`, `601`, `603`, `604`, and `750`; G4
 AltiVec/VMX profiles `7400`, `7410`, `7450`, `7455`; and paired-single profiles
 `750cl`, `gekko`, `broadway`; and 64-bit-capable profiles `ppc64`, `970`,
@@ -28,10 +42,12 @@ architectural BO prediction bits. The shared catalog determines
 scalar 64-bit, VSX, ISA 2.07/3.0/3.1, decimal, transactional and MMA availability;
 these named server profiles describe the implemented inventory, not complete
 processor emulation. Remaining inventory gaps are summarized in the
-[PowerPC README section](../README.md#powerpc).
-Named profiles default to BE; an appended `le` selects LE, except the literal
-profile `vle`, whose instructions always use BE. Direct API callers
-set `XXASM_FLAG_BIG_ENDIAN` for BE and clear it for LE.
+[final remaining-gap ledger](#final-remaining-gap-ledger).
+Named profiles default to BE; an appended `le` selects LE for classic
+instruction storage. In VLE mode, byte-order selection affects data
+directives only; instructions always use BE halfwords, including on the
+new `e200z425bn3` and `e200z710n3` cores. Direct API callers set
+`XXASM_FLAG_BIG_ENDIAN` for BE data/classic storage and clear it for LE.
 
 `xxasm_ppc_catalog_tests` requires a sample for every available
 form/profile/mode/endian/encoding combination and round-trips exact bytes in
@@ -56,8 +72,9 @@ when `fpu off` disables paired-single floating-point operations.
 
 `dssall` emits STRM=0. Its optional stream operand (`dssall 0` through
 `dssall 3`) preserves the architecturally ignored STRM bits for exact round
-trips, following AltiVec PEM Rev. 3 p6-9. External assemblers expose only bare
-`dssall`; those samples have an explicit ignored-bit-equivalence classification.
+trips, following AltiVec PEM Rev. 3 p6-9. Retained GNU/LLVM outcomes canonicalize
+these ignored bits and remain classified as equivalent. Job32 Ghidra witnesses
+preserve all36 `dssall 3` catalog sources and bytes exactly.
 
 VSR operands accept `vs0` through `vs63`; MMA accumulator operands accept
 `acc0` through `acc7`. DS displacements are checked for scale alignment before
@@ -78,10 +95,11 @@ retained secondary `-mppc` check. GNU's missing `dcba` on `7400`, `7410` and
 `7455` gets a retained secondary `-m7450` check. Every advertised
 form/profile/endian pair must obtain independent verification, and strict
 generation also rejects failed catalog-audit rows or unexplained outcomes.
-Job 21 retains 58 original unverified pairs (six VLE dnh, four e6500 sync,
+The historical Job 21/22 evidence retains 58 original unverified pairs (six VLE dnh, four e6500 sync,
 eight A2 watch and 40 POWER/POWER2 samples), after 18 exact Ghidra `ehpriv`
-witnesses. All 80 new A2 pairs have fresh exact independent witnesses; strict assembly
-completeness remains failing, and this acceptance rule has not been relaxed.
+witnesses. All 80 Job 22 A2 pairs have exact independent witnesses. Job 30
+retests and new-core results are accounted separately; the acceptance rule
+still requires exact bytes from an independent assembler.
 
 Embedded processor names are `403`, `403gcx`, `405`, `440`, `460`, `460ex`, `476`, `e500v1`,
 `e500v2` (`e500` selects v2), `e500mc`, `e5500` and `e6500`. Their `le`
@@ -95,8 +113,8 @@ available on e500v2; they do not change its 32-bit execution model.
 The named `e200z0`/`e200z0h` cores also start in VLE and reject classic
 instructions. `e200z3`, `e200z4`, `e200z6` and `e200z7` start in classic
 Book-E mode; `.vle` or `.vle on` selects VLE and `.vle off` selects classic.
-Direct callers select the CPU and set `XXASM_FLAG_PPC_VLE`. VLE instructions always emit BE halfwords,
-even when data directives use LE. Two-byte and four-byte instructions can
+Direct callers select the CPU and set `XXASM_FLAG_PPC_VLE`. VLE instructions
+always emit BE halfwords, even when data directives use LE. Two-byte and four-byte instructions can
 be interleaved at halfword boundaries. Range, reduced-register mapping,
 displacement scaling and update constraints are checked before encoding.
 For example:
@@ -130,6 +148,60 @@ Job 9 adds separately pinned LLVM 10.0.1 BG/Q assembly for all 472 tuples;
 typed Capstone decoding remains separate evidence. Historical reports below
 retain their original decoder-only classification.
 
+## Job 30: exact MPC5777M cores, LSP and MPU
+
+`processor e200z425bn3` selects 916 forms and `processor e200z710n3` selects
+238. Both default to VLE-only BE32 instruction storage. These are exact
+MPC5777M core models from the General Market MPC5777MRM Rev.4 with Rev.4.3
+addendum; they do not widen the existing `e200z4`/`e200z7` profiles or claim
+every revision or optional APU. Neither supports classic instruction mode,
+LE instruction storage, mode64, or SPE SIMD through these profiles.
+`endian little` and an accepted `le` processor suffix still select LE data
+directives; they do not change VLE instruction bytes.
+
+Each core has 32 scalar EFPU2 forms under the separate `efp` facility.
+`efp off`/`efp on` control these forms. Only z425Bn3 has LSP, controlled
+independently by `lsp off`/`lsp on`. A directive cannot enable a facility
+absent from its selected profile; `fpu` and `spe` do not substitute for EFP.
+For example:
+
+```asm
+processor e200z425bn3
+efsadd r3,r4,r5
+efp off
+zvaddh r6,r7,r8
+efp on
+lsp off
+efsadd r3,r4,r5
+mpure
+```
+
+The public manufacturer LSPAPURM Rev.3 supplies 678 forms and ten explicit
+aliases. Even first registers denote adjacent GPR pairs; halfword immediate
+bounds, scaled memory displacements and illegal update operands are checked.
+Modify-indexed syntax exposes the control/index GPR and pointer GPR, rather
+than implying ordinary base-plus-index addressing. Register-dependent
+circular addressing and numerical behavior are not simulated. The three
+MPU operations `mpure`, `mpuwe` and `mpusync` are privileged on both cores;
+`mpusync` is a documented no-op. The defined `dcbz` encoding records its
+unconditional Alignment interrupt on these exact cores.
+
+The finite SPR catalogs add 75 z425Bn3 and 76 z710n3 name records. SIR's
+conflicting selectors and DBCNT's unresolved model ownership remain unnamed;
+DBCR3 is explicitly unimplemented. `e_dni` and `se_dni` remain outside the
+encoding inventory because the recovered source names their behavior but
+does not supply VLE diagrams. Numeric SPR encodings remain available.
+The [source audit](../../cdisasm/tools/data/ppc/validation/job30_followup_research.json)
+and [SPR audit](../../cdisasm/tools/data/ppc/validation/job30_embedded_sprs.json)
+retain exact editions, pages, model boundaries and rejected leads.
+
+Job 30 source evidence includes 676 exact vendor-assembler LSP witnesses
+and two classified signed-comparison encoding defects. Ten manual alias
+spellings lack direct vendor-assembler support even though their canonical
+operations have exact witnesses. The Job 22/28 oracle tables below retain
+their original 42,803-pair scope; they are historical evidence, not a
+complete validation claim for the expanded Job 30 inventory.
+
 ## Job 22: original A2 additions and AXUCR0
 
 Job 22 adds the original-A2 zero-immediate `attn` word (`00000200`),
@@ -143,7 +215,7 @@ QPX-owned `AXUCR0` selector 976 for both read and write, exposed only on
 available independently of symbolic ownership. This is a finite encoding
 addition, with no A2O inheritance or hardware/debug-execution claim.
 
-The current inventory is 2,246 forms, 1,493 aliases, 44 profiles and 3,341 SPR
+The Job 22 inventory was 2,246 forms, 1,493 aliases, 44 profiles and 3,341 SPR
 records, with 42,803 intended pairs in 115 configurations. Original A2 UM v1.3
 section2.5.1 p85 permits the doubleword forms in both API execution modes.
 AppendixA pp739/743/744/747/752/753 and Power ISA2.07B BookII p814 / BookIII-E
@@ -277,7 +349,9 @@ all attempts and classifications rather than hiding those rejected samples.
 - **e200 and embedded options:** complete e200z7 SPE2.1 integer/complex and
   combined-vector/addressing inventories, optional APUs, per-SoC variants
   and later sync E variants remain partial. The existing 23 EFPU2 additions
-  do not imply complete SPE2.1 coverage.
+  do not imply complete SPE2.1 coverage. Job 30 closes LSP only for exact
+  e200z425Bn3 and MPU for exact e200z425Bn3/e200z710n3. ISAT/AutoSAR,
+  cache-bypass/write-through and VLE DNI diagrams remain source-limited.
 - **A2:** original-A2 watch operations/aliases, debug exclusions and published
   SPR directions are audited. `wchkall` lacks exact independent assembly;
   Job 22 implements QPX-owned AXUCR0 selector/directions, the eight external-PID
@@ -290,9 +364,9 @@ all attempts and classifications rather than hiding those rejected samples.
   pairs. Its finite samples and qualified alias-oracle coverage do not prove
   execution behavior; no SPU execution evidence is available. Xenon VMX128
   still lacks a permitted primary shipped-opcode inventory.
-- **External assembly completeness:** 58 original pairs remain unverified,
-  separately from 40 equivalence-only pairs. All 80 added A2 pairs are exact.
-  Strict completeness still fails; only an unchanged-source exact independent
+- **External assembly completeness:** historical Job 22 retains 58 original
+  unverified pairs separately from 40 equivalence-only pairs. Job 30 retests
+  and new-core results are accounted separately. Only an unchanged-source exact independent
   assembly witness closes a tuple. Runtime tests or equivalence do not.
 
 ## Job 9 evidence foundation
@@ -879,9 +953,13 @@ The Job 15 instruction, alias, SPR and coverage ledgers are under
 manual downloads and oracle tools are not installed runtime dependencies.
 
 
-## Release 0.7.0 evidence and remaining gaps
+## Historical release 0.7.0 evidence and current remaining gaps
 
-## Encoding validation
+The following Job 22/28 validation and assembly tables retain their original
+counts. Current Job 30 source scope is stated above; the remaining-gap ledger
+below includes its new dispositions.
+
+## Historical Job 22/28 encoding validation
 
 Fresh assembly covers all 42,803 intended pairs: **42,705 exact, 40
 ignored-field equivalence-only and 58 unverified**. All 80 added A2 pairs
@@ -912,7 +990,7 @@ Each normal run has 171,212 samples. Expanded32 results are retained from
 job22, the last runtime/facility completion, with 1,369,696 samples per tool.
 KNOWN outcomes remain classified disagreements, not matching results.
 
-## Release assembly evidence
+## Historical Job 22/28 assembly evidence
 
 Primary definition, independent assembly, independent decoding and execution
 remain separate axes. Assembly is **42,705 exact + 40 equivalence-only + 58
@@ -944,14 +1022,14 @@ or locally patched oracles do not close exact independent-assembly gaps.
 | Gekko/Broadway | Independently audited finite manufacturer tables; public-archive provenance retains historical confidentiality/preliminary labels; manuals are not redistributed |
 | 970 | Inventory qualified to 970FX v1.7; original970 equivalence remains unproven |
 | POWER4–7 SPRs | Complete implementation Book IV/HID/firmware/debug tables unrecovered; sourced architectural/PMU subsets only |
-| POWER8–10 SPRs | Finite published tables audited; POWER9 GSR/L2QOSR and POWER10 L2QOSR widths unspecified in inspected tables |
+| POWER8–10 SPRs | Finite published tables audited; POWER9 L2QOSR width64 has qualified IBM test-metadata evidence; POWER9 GSR remains source-conflicted and POWER10 L2QOSR width remains unknown |
 | 403/405/440/476/403GCX SPRs | Exact edition/core tables audited; GCX SMR selector unavailable; 476 optional CCR2 BO14/15 interpretation remains qualified |
 | 460/460ex SPRs and APUs | Full PPC440H6/PPC464 core table unavailable; only proven XER/LR/CTR names; other460 variants and custom APUs outside scope |
-| e500/e200 SPRs | Finite exact-core tables audited; genericVLE has only three proven common names; SoC/revision differences stay explicit |
+| e500/e200 SPRs | Finite exact-core tables audited, including 151 MPC5777M records; SIR selector conflict, DBCNT ownership and z425L1FINV0 remain unresolved; genericVLE has only three proven common names; SoC/revision differences stay explicit |
 | e5500 SPRs | Full E5500RM unavailable; conservative121-selector/114-spelling subset,46 preferred reads/105 writes/ten display-only rows |
 | 403GCX MMU; 460EX/EXr/GT FPU | Declared inventories closed with714 independently assembled pairs; auxiliary DCR/MMIO engines do not imply new opcodes |
 | Full SPE2.1 | Additional integer, complex/product, combined-vector/conversion/rearrangement and load/store/addressing encodings remain source-blocked; exact per-SoC bindings qualified |
-| Optional embedded units | LSP source/model unresolved; ISAT/AutoSAR source known in part but no exact model profile; cache-bypass/write-through and MPU diagrams/applicability missing |
+| Optional embedded units | LSP closed for exact e200z425Bn3 and MPU closed for exact e200z425Bn3/e200z710n3; ISAT/AutoSAR, cache-bypass/write-through and other model bindings remain source-limited; VLE DNI diagrams remain missing |
 | Existing embedded families | SCI8/context/eight FMA families/23 EFPU2 forms/enhanced reservations audited; metadata APU IDs do not establish opcode availability |
 | Elemental sync | e6500 L0/1,E0–15 and reversible `esync` policy implemented; no inferred other-core availability; four exact assembly gaps remain |
 | Original A2 | XO902 watch/wclr aliases/debug exclusions and finite SPR directions implemented; QPX-only AXUCR0=976 read/write added, width unknown |
@@ -962,11 +1040,11 @@ or locally patched oracles do not close exact independent-assembly gaps.
 | SPU | Declared decoder/encoder inventory and587 independent pairs complete; sample/alias oracle limits remain; no execution evidence |
 | Linux native identification | Conservative process-visible POWER4–10 auxv mapping; masked/conflicting/unknown data returns UNKNOWN, and guests never inherit physical-host identity |
 | Other native detection | FreeBSD was booted but remains UNKNOWN because compatibility identity is ambiguous; AIX/Darwin are preparation only. Bare metal, classic/console/embedded/SoC/APU, ambiguous970, POWER, A2/QPX and VLE remain unsupported |
-| Exact independent assembly | Job 22 retains 58 original unverified and 40 equivalence-only pairs; all 80 added A2 pairs are exact. QPX has exact LLVM10 assembly evidence |
+| Exact independent assembly | Job32: 43,891 exact + four PNOP equivalence-only + 62 unverified = 43,957 pairs; strict completeness remains FAIL. Signed LSP comparisons and all 36 dssall pairs now have exact witnesses. QPX retains exact LLVM10 witnesses; ten unsupported LSP alias spellings remain a separate limitation |
 | Execution/numerical | Finite numerical and privileged QEMU campaigns below; known failures remain. Physical silicon and universal numerical/system conformance remain untested |
 | Windows | AMD64 MinGW builds and Wine11 execution/package evidence; native Microsoft Windows and PE32 remain untested |
 
-The development ledger retains 31 original-gap subitem dispositions, all44
+The development ledger retains 31 original-gap subitem dispositions, all 46
 profile inventories, exact manual editions/pages and failed acquisition
 attempts. Missing evidence means not obtained, not proved nonexistent.
 New sources or implementations require a new reviewed change and validation.
@@ -997,7 +1075,9 @@ passes eight cases; ppce500 BE32 e500v2/e500mc/e5500/e6500 has 25 cases,
 18 pass/seven fail. Failures are four model-specific trap SRR1 errors,
 e6500 cache geometry and DCBZ32 readback, and e500mc L1CFG0 geometry.
 Conformance mode still fails. e5500 geometry remains observational; SF0,
-HV, SMP/coherence, full interrupt behavior and 39 other profiles are untested.
+HV, SMP/coherence and full interrupt behavior remain untested. The original
+39 other profiles plus the two Job 30 exact cores give 41 currently untested
+profiles for this privileged execution campaign.
 
 Job26 Linux uses real kernels: 12 boots (11 pass/one unsupported pre-main
 LE64 VSX-masked startup), 17 actual auxv observations (five POWER10 positives,
@@ -1016,7 +1096,39 @@ physical PPC/console/A2/QPX/476 execution remain untested. Native bundles are
 local preparation only; no account, upload, submission or physical action
 was performed. Source-blocked POWER6/SPE2.1/Xenon and SPR scopes remain open.
 
-The inherited optional `XXASM_ENABLE_M68K=OFF` table defect remains separate;
-required package matrices retain M68K ON and M68K/ColdFire regressions pass.
-M68K's two unsampled forms, MIPS's 96 unavailable audit forms and one allowed
-slow-audit gap are inherited limitations, not PPC missing samples.
+Job 30 closes the optional `XXASM_ENABLE_M68K=OFF` 27-constant build defect
+and both missing M68K samples, with exact independent GNU witnesses. It also
+closes the 96 MIPS audit-sampling dispositions and the MIPS16 slow-case gap
+through explicit family contexts and xxasm fixes. No `tools/data/mips/`
+files change. These finite regression closures do not establish exhaustive
+M68K/MIPS semantics or hardware execution.
+
+## Job 30 encoding evidence
+
+The fresh full inventory has **43,853 exact independent assembly pairs,
+40 ignored-field equivalences and 64 unverified pairs = 43,957**.
+Strict assembly completeness remains **FAIL / exit 1**. All original 58
+unverified pairs remain; the six additions are four DNH pairs on the two
+new cores and two signed LSP comparisons for which the vendor assembler
+clears the required signedness bit. Of 1,154 new pairs, **1,148 are exact**.
+No decoder result or canonical-alias witness is promoted to assembly of an
+unsupported source spelling. All 89,560 oracle outcomes, including primary
+rejections and wrong bytes, are retained in the development evidence.
+
+The catalog passes **527,484 exact four-style round trips**, with zero gaps,
+mismatches or missing samples. Persistent compiled tests include 1,148 new
+independently assembled vectors alongside the existing 41,211 oracle vectors.
+The strict decoder matrices cover all 117 contexts, with zero unexplained
+differences. Counts below are **same / manual-backed KNOWN**:
+
+| Oracle | Normal4: 175,828 samples | Expanded32: 1,406,624 samples |
+| --- | ---: | ---: |
+| GNU 2.47.50.20261021 | 168,952 / 6,876 | 1,353,888 / 52,736 |
+| LLVM 21.1.8 | 156,816 / 19,012 | 1,253,941 / 152,683 |
+| Capstone 5.0.7 | 132,058 / 43,770 | 1,051,423 / 355,201 |
+
+The untouched pinned vendor GNU2.28 contributes 682 exact LSP/MPU witnesses
+and two classified wrong-byte outcomes; its broad selector does not establish
+hardware availability. Its 55 erroneous reserved-source acceptances and ten
+unsupported alias spellings remain explicit limitations. No new physical,
+numerical, privileged execution or native Windows evidence is claimed.

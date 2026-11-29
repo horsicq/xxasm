@@ -2,7 +2,7 @@
 
 Commands and inline paths are relative to the project root.
 
-xxasm 0.7.0 is a pure C11 assembler library and command-line tool for flat instruction bytes
+xxasm 0.8.0 is a pure C11 assembler library and command-line tool for flat instruction bytes
 (shellcode). Targets x86 in 16/32/64-bit mode, ARM A32, Thumb T32 and ARM64 A64,
 MIPS (MIPS I-V, MIPS32/MIPS64 Release 1-6, microMIPS, MIPS16e, nanoMIPS and
 the vendor extensions cdisasm decodes; see [MIPS](#mips)) and the Motorola 68000
@@ -504,13 +504,14 @@ availability. The encoder fills cdisasm's public form fields and accepts bytes
 only after decoding them under the same CPU, width, facilities, byte order and
 address and comparing typed operands, controls, length and branch targets.
 It has no separate PPC opcode catalog or external assembler dependency. The
-shared catalog contains **2,246 forms, 1,493 aliases and 44 profiles**.
-Release 0.7.0 uses cdisasm 12.19.0, adding one form, two aliases, one SPR
-record and 80 intended A2 pairs over 0.6.0 while preserving earlier identities.
-The finite SPR inventory has 3,341 records. Forward TBR symbols use
+shared catalog contains **2,961 forms, 1,522 aliases and 46 profiles**.
+Release 0.8.0 uses cdisasm 12.20.0, adding 715 forms, 29 aliases, two exact
+MPC5777M core profiles, 151 SPR records and 1,154 intended pairs over 0.7.0.
+Earlier identities and profile contracts are preserved. The finite SPR
+inventory has 3,492 records. Forward TBR symbols use
 form-valid provisional operands and mandatory final decode-back validation.
 The separate SPU backend is retained.
-The installed [coverage document](../docs/ppc_coverage.md#release-070-evidence-and-remaining-gaps)
+The installed [coverage document](ppc_coverage.md#final-remaining-gap-ledger)
 records exact evidence classes and the final limitations.
 
 | Processor names | Implemented scope |
@@ -524,6 +525,7 @@ records exact evidence classes and the final limitations.
 | `460ex` | 218 forms for the documented 460EX/EXr/GT shared subset, including 51 scalar-FP forms; separate from FPU-less `460` |
 | `e500mc`, `e5500`, `e6500` | Embedded system/cache/TLB/hypervisor forms and conventional FP; e5500/e6500 are 64-bit capable, e6500 adds AltiVec; no SPE |
 | `vle`, `e200z0`, `e200z0h`, `e200z3`, `e200z4`, `e200z6`, `e200z7` | Explicit VLE, nine SCI8 families and core-specific SPE/EFPU/system forms; z0/z0h are VLE-only |
+| `e200z425bn3`, `e200z710n3` | Exact MPC5777M VLE-only BE32 cores, with 916/238 forms, scalar EFP and three MPU operations; 678 LSP forms only on z425Bn3 |
 | `a2`, `a2qpx`, `qpx` (= `a2qpx`) | Book-E64 subset with ERAT, guest/hypervisor, messaging and coprocessor forms; scalar FP/QPX and logical aliases on `a2qpx` |
 | `power`, `power2` | Explicit original POWER/POWER2, 185/196 forms, 32-bit execution and historical five-bit SPR vocabulary |
 
@@ -541,7 +543,7 @@ Names default to BE; append `le` or `be` for a buffer byte order, such as
 its instructions always use BE. Server, A2, e5500 and e6500 names default
 to mode 64 and accept `bits 32`; the other profiles use mode 32. `ppc64` is a scalar
 baseline without VSX: select `power7` or later for VSX. Facilities remain
-profile-specific; `fpu`, `vmx`, `vsx`, `ps`, `spe` and `qpx` accept `on|off`
+profile-specific; `fpu`, `vmx`, `vsx`, `ps`, `spe`, `qpx`, `efp` and `lsp` accept `on|off`
 only where available. Conflicting dialects cannot be combined. `endian
 big|little` changes instruction and data storage, except VLE instruction
 storage. Direct API callers set `XXASM_FLAG_BIG_ENDIAN` for BE and clear it
@@ -600,8 +602,9 @@ targets fail. Prefixed instructions keep the prefix first in either endian,
 enforce R/RA and scaled-displacement constraints, and reject a start at
 offset 60 in a 64-byte block; use deliberate alignment to move them.
 
-`processor vle`, `processor e200z0` and `processor e200z0h` enable VLE.
-The z0/z0h cores reject classic instructions; dual-mode e200z3/z4/z6/z7
+`processor vle`, `processor e200z0`, `processor e200z0h`,
+`processor e200z425bn3` and `processor e200z710n3` enable VLE.
+These exact e200 cores reject classic instructions; dual-mode e200z3/z4/z6/z7
 start in classic mode and accept `.vle on|off`. Direct callers select the
 CPU and set `XXASM_FLAG_PPC_VLE` explicitly. VLE instructions always emit
 BE halfwords independently of data endian. Mixed 2/4-byte instructions are halfword aligned,
@@ -649,16 +652,18 @@ Job 15 adds explicit original `power`/`power2` profiles, 196 forms, 113
 historical aliases and five generated SPR aliases. Its retained inventory had
 2,245 forms, 1,491 aliases, 44 profiles and 3,340 SPR records.
 
-The current catalog inventory covers **42,803 form/profile/mode/endian/encoding
-pairs** in 115 configurations and all four formatting styles. Each sample
-requires 171,212 round trips; the three-sample test requires 513,636.
-Fresh job 22 assembly retains **42,705 exact, 40 equivalence-only and 58
-unverified pairs**, totaling 42,803. All 80 new A2 pairs have exact independent
-witnesses. The optional pinned Ghidra adapter retains all 18 exact nonzero
+The current catalog inventory covers **43,957 form/profile/mode/endian/encoding
+pairs** in 117 configurations and all four formatting styles. Each sample
+requires 175,828 round trips; the three-sample test requires 527,484.
+Fresh Job 30 assembly retains **43,853 exact, 40 equivalence-only and 64
+unverified pairs**, totaling 43,957. Of 1,154 new exact-core pairs, 1,148
+have exact independent witnesses; all 80 earlier A2 additions remain exact. The optional pinned Ghidra adapter retains all 18 exact nonzero
 `ehpriv` tuples while preserving the primary rejections.
 The remaining original 58 are six VLE `e_dnh`/`se_dnh`, four e6500 `sync 1,14`,
 eight A2/A2QPX `wchkall` and 40 POWER/POWER2 control/address-field tuples.
-Strict assembly completeness still fails; the 80 new A2 pairs are accounted for separately.
+Six new gaps are four DNH pairs on the new cores and two signed LSP
+compares. Ten vendor-rejected LSP alias spellings are a separate limitation.
+Strict assembly completeness still fails; no rejected attempt is hidden.
 Pinned LLVM 10.0.1 retains exact evidence for all 472 QPX tuples and 48 logical
 alias cases. Typed Capstone QPX decoding remains separate. Historical reports
 retain their original counts, rejected attempts and classifications.
@@ -691,8 +696,11 @@ implement the audited historical inventory, aliases and five-bit SPR vocabulary;
 five POWER2-only SPR selectors remain unsourced. SPU has a separate backend
 with its own profiles and encoding catalog. Xenon VMX128 still needs a permitted primary
 shipped-opcode inventory. The
-[coverage document](../docs/ppc_coverage.md#remaining-gaps) records these limits
-and the 58 original external assembly evidence gaps.
+[coverage document](ppc_coverage.md#final-remaining-gap-ledger) records these
+limits and all 64 external assembly evidence gaps (58 original plus six new).
+The exact MPC5777M cores add LSP/scalar-EFP/MPU scope without claiming full
+SPE2.1/SoC or cache-bypass/ISAT support; SIR/DBCNT/z425L1FINV0 and VLE-DNI
+authority remain unresolved.
 Historical job19 QEMU evidence has 1,497 GNU/xxasm case pairs (2,994
 executions): 1,479 passing cases and 18 known `fres` numerical failures.
 Job24 adds a POWER10/ISA3.1C campaign of 832 cases, with 768 passing and
