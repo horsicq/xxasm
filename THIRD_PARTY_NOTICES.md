@@ -33,3 +33,20 @@ semantics are copied: placement is learned at run time from cdisasm.
 
 These engines use encoding facts and operand recipes. They do not link to XED,
 Keystone, LLVM, or another assembler engine at runtime.
+
+The opt-in `6502-undoc` (`6510`) and `z80-undoc` profiles are
+community-documented, not manufacturer-documented. Encoding facts are
+original transcriptions from groepaz, "NMOS 6510 Unintended Opcodes - No More
+Secrets" v1.0 (2025), and Young/Wilmans, "The Undocumented Z80 Documented"
+v0.93 (2012), qualified by independent assembler/disassembler results.
+Reference URLs, hashes and edition information are recorded in the development
+source manifests. GPL oracle implementations and tables are not copied into
+MIT runtime sources or shipped as runtime dependencies.
+
+Enhanced HD6309 encodings are community-documented, not manufacturer-documented.
+Original facts are transcribed from Chris Burke's *The 6309 Book*, Second
+Edition, and Simpson/DeKok's *HD6309 Technical Reference Guide*, qualified by
+independent external oracles. CSG65CE02, Hudson HuC6280 and Zilog eZ80 facts
+come from their named hardware/software manuals. Source editions, URLs,
+SHA256 hashes and corrections are recorded in the development manifests;
+the manuals and oracle implementations are not runtime or published inputs.

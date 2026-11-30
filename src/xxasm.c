@@ -98,9 +98,20 @@ static bool xc_name_char(char ch)
 
 static void xc_parse_processor_context(xc_context *ctx, const char *text);
 
+/* AF' is a register token only when bounded as a whole operand. */
+static int xc_af_prime(const char *begin, const char *quote)
+{
+    return quote - begin >= 2 && tolower((unsigned char)quote[-2]) == 'a' &&
+           tolower((unsigned char)quote[-1]) == 'f' &&
+           (quote - begin == 2 || isspace((unsigned char)quote[-3]) || quote[-3] == ',') &&
+           (!quote[1] || isspace((unsigned char)quote[1]) || quote[1] == ',' || quote[1] == ';' ||
+            (quote[1] == '/' && quote[2] == '/'));
+}
+
 /* The initial parser preserves '#' as a comment: ARM immediates use it. */
 static int xc_strip_comment(xc_context *ctx, char *text)
 {
+    const char *begin = text;
     {
         /* Motorola: a line whose first non-blank character is '*' is a comment. */
         char *p = text;
@@ -115,6 +126,9 @@ static int xc_strip_comment(xc_context *ctx, char *text)
         if (quote) {
             if (*text == '\\' && text[1]) ++text;
             else if (*text == quote) quote = 0;
+        } else if (*text == '\'' && xc_af_prime(begin, text)) {
+            /* Preserve the bounded AF token before processor expressions resolve.
+             * Only the Z80 operand parser accepts it as a register. */
         } else if (*text == '\'' || *text == '"') quote = *text;
         else if (*text == ';' || (*text == '/' && text[1] == '/') ||
                  (*text == '#' && (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU))) {
@@ -125,7 +139,7 @@ static int xc_strip_comment(xc_context *ctx, char *text)
     return quote ? xc_error(ctx, "unterminated string") : 1;
 }
 
-int xc_split(char *text, char **parts, size_t capacity)
+static int xc_split_impl(char *text, char **parts, size_t capacity, int af_prime)
 {
     char stack[64], quote = 0;
     size_t depth = 0, count = 0;
@@ -137,6 +151,8 @@ int xc_split(char *text, char **parts, size_t capacity)
             if (ch == '\\' && text[1]) ++text;
             else if (ch == quote) quote = 0;
             else if (!ch) return -1;
+        } else if (ch == '\'' && af_prime && xc_af_prime(start, text)) {
+            /* Z80 alternate AF register. */
         } else if (ch == '\'' || ch == '"') quote = ch;
         else if (ch == '(' || ch == '[' || ch == '{') {
             if (depth == sizeof(stack)) return -1;
@@ -154,6 +170,11 @@ int xc_split(char *text, char **parts, size_t capacity)
         } else if (!ch) return -1;
         ++text;
     }
+}
+
+int xc_split(char *text, char **parts, size_t capacity)
+{
+    return xc_split_impl(text, parts, capacity, 0);
 }
 
 int xc_emit(xc_context *ctx, uint64_t value, unsigned size)
@@ -217,19 +238,25 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
     xc_space(expr);
     if (++expr->depth > 64) return xc_error(expr->ctx, "expression nesting limit exceeded");
     ch = *expr->cursor;
-    if (ch == '+' || ch == '-' || ch == '~') {
+    if (ch == '+' || ch == '-' || ch == '~' ||
+        ((ch == '<' || ch == '>') && (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_MOS65XX ||
+                                         CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M680X))) {
         ++expr->cursor;
         if (!xc_expr_atom(expr, value)) return 0;
         if (ch == '-') *value = UINT64_C(0) - *value;
         if (ch == '~') *value = ~*value;
+        if (ch == '<') *value &= 0xffu;
+        if (ch == '>') *value = (*value >> 8) & 0xffu;
     } else if (ch == '(') {
         ++expr->cursor;
         if (!xc_expr_binary(expr, 1, value)) return 0;
         xc_space(expr);
         if (*expr->cursor++ != ')') return xc_error(expr->ctx, "expected ')' in expression");
-    } else if (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K &&
+    } else if ((CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K ||
+                CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_MOS65XX ||
+                CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M680X) &&
                ((ch == '$' && isxdigit((unsigned char)expr->cursor[1])) || (ch == '%' && (expr->cursor[1] == '0' || expr->cursor[1] == '1')) ||
-                (ch == '@' && expr->cursor[1] >= '0' && expr->cursor[1] <= '7'))) {
+                (ch == '@' && CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K && expr->cursor[1] >= '0' && expr->cursor[1] <= '7'))) {
         /* Motorola literals: $hex, %binary, @octal. */
         unsigned base = ch == '$' ? 16u : ch == '%' ? 2u : 8u;
         int digit;
@@ -241,7 +268,9 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
             ++expr->cursor;
         }
         if (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') return xc_error(expr->ctx, "invalid number");
-    } else if (ch == '*' && CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K) {
+    } else if (ch == '*' && (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M68K ||
+                              CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_MOS65XX ||
+                              CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_M680X)) {
         /* Motorola location counter. */
         ++expr->cursor;
         *value = expr->ctx->pc;
@@ -772,6 +801,10 @@ static char *xc_word(char **text)
 static int xc_processor_valid(xc_context *ctx)
 {
     uint32_t mask, bit = 0;
+    if (ctx->z80_intel_syntax && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
+        return xc_error(ctx, "Intel syntax flags require an 8080 or 8085 processor");
+    if (ctx->mos65xx_state && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MOS65XX)
+        return xc_error(ctx, "MOS65XX state flags require a 65816 processor");
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_X86) {
         mask = cdisasm_x86_cpu_mode_mask(ctx->processor);
         if (ctx->mode == CDISASM_MODE_16) bit = CDISASM_X86_MODE_MASK_16;
@@ -788,6 +821,12 @@ static int xc_processor_valid(xc_context *ctx)
         return xc_m68k_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC) {
         return xc_ppc_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
+        return xc_m680x_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z80) {
+        return xc_z80_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MOS65XX) {
+        return xc_mos65xx_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) {
         return xc_spu_processor_valid(ctx);
     } else return xc_error(ctx, "unknown cdisasm processor ID 0x%08x", (unsigned)ctx->processor);
@@ -808,6 +847,50 @@ typedef struct xc_named_processor {
 #define XC_MIPS_ANY (CDISASM_CPU_GROUP_MIPS | UINT32_C(0))
 #define XC_MIPS_ID(n) (CDISASM_CPU_GROUP_MIPS | UINT32_C(n))
 static const xc_named_processor xc_processors[] = {
+#if XXASM_ENABLE_M680X
+    {"6800", CDISASM_CPU_GROUP_M680X | 0u, 16, 0, 0, 1, "Motorola MC6800"},
+    {"6801", CDISASM_CPU_GROUP_M680X | 1u, 16, 0, 0, 1, "Motorola MC6801"},
+    {"6803", CDISASM_CPU_GROUP_M680X | 2u, 16, 0, 0, 1, "Motorola MC6803"},
+    {"hd6301", CDISASM_CPU_GROUP_M680X | 3u, 16, 0, 0, 1, "Hitachi HD6301"},
+    {"hd6303", CDISASM_CPU_GROUP_M680X | 4u, 16, 0, 0, 1, "Hitachi HD6303"},
+    {"6805", CDISASM_CPU_GROUP_M680X | 5u, 16, 0, 0, 1, "Motorola MC6805"},
+    {"68hc05", CDISASM_CPU_GROUP_M680X | 6u, 16, 0, 0, 1, "Motorola 68HC05"},
+    {"68hc08", CDISASM_CPU_GROUP_M680X | 7u, 16, 0, 0, 1, "Motorola 68HC08"},
+    {"68hcs08", CDISASM_CPU_GROUP_M680X | 8u, 16, 0, 0, 1, "Freescale HCS08"},
+    {"6809", CDISASM_CPU_GROUP_M680X | 9u, 16, 0, 0, 1, "Motorola MC6809"},
+    {"hd6309", CDISASM_CPU_GROUP_M680X | 10u, 16, 0, 0, 1, "Hitachi HD6309 enhanced (community-documented extensions)"},
+    {"68hc11", CDISASM_CPU_GROUP_M680X | 11u, 16, 0, 0, 1, "Motorola 68HC11"},
+    {"68hc12", CDISASM_CPU_GROUP_M680X | 12u, 16, 0, 0, 1, "Motorola CPU12"},
+#endif
+#if XXASM_ENABLE_Z80
+    {"z80", CDISASM_CPU_GROUP_Z80 | 0u, 16, 0, 0, 0, "Zilog Z80 documented instructions"},
+    {"z80-undoc", CDISASM_CPU_GROUP_Z80 | 1u, 16, 0, 0, 0, "Z80 community-documented, not manufacturer-documented opcodes"},
+    {"8080", CDISASM_CPU_GROUP_Z80 | 2u, 16, 0, 0, 0, "Intel 8080 (Zilog or explicit Intel syntax)"},
+    {"8085", CDISASM_CPU_GROUP_Z80 | 3u, 16, 0, 0, 0, "Intel 8085 with RIM/SIM"},
+    {"z180", CDISASM_CPU_GROUP_Z80 | 4u, 16, 0, 0, 0, "Zilog Z180 documented instructions"},
+    {"hd64180", CDISASM_CPU_GROUP_Z80 | 5u, 16, 0, 0, 0, "Hitachi HD64180 documented instructions"},
+    {"sm83", CDISASM_CPU_GROUP_Z80 | 6u, 16, 0, 0, 0, "Sharp SM83 (Game Boy)"},
+    {"gbz80", CDISASM_CPU_GROUP_Z80 | 6u, 16, 0, 0, 0, NULL},
+    {"lr35902", CDISASM_CPU_GROUP_Z80 | 6u, 16, 0, 0, 0, NULL},
+    {"ez80", CDISASM_CPU_GROUP_Z80 | 7u, 16, 0, 0, 0, "Zilog eZ80 (Z80 mode, explicit ADL declarations)"},
+    {"ez80-adl", CDISASM_CPU_GROUP_Z80 | 8u, 24, 0, 0, 0, "Zilog eZ80 (ADL mode, 24-bit addresses)"},
+#endif
+#if XXASM_ENABLE_MOS65XX
+    {"6502", CDISASM_CPU_GROUP_MOS65XX | 0u, 16, 0, 0, 0, "MOS 6502 documented instructions"},
+    {"6502-undoc", CDISASM_CPU_GROUP_MOS65XX | 1u, 16, 0, 0, 0, "NMOS 6502 community-documented, not manufacturer-documented opcodes"},
+    {"6510", CDISASM_CPU_GROUP_MOS65XX | 1u, 16, 0, 0, 0, NULL},
+    {"65c02", CDISASM_CPU_GROUP_MOS65XX | 2u, 16, 0, 0, 0, "Common CMOS 65C02 instructions"},
+    {"r65c02", CDISASM_CPU_GROUP_MOS65XX | 3u, 16, 0, 0, 0, "Rockwell R65C02 with bit instructions"},
+    {"w65c02s", CDISASM_CPU_GROUP_MOS65XX | 4u, 16, 0, 0, 0, "WDC W65C02S"},
+    {"65c02-wdc", CDISASM_CPU_GROUP_MOS65XX | 4u, 16, 0, 0, 0, NULL},
+    {"65816", CDISASM_CPU_GROUP_MOS65XX | 5u, 24, 0, 0, 0, "WDC 65C816 (explicit E/M/X state)"},
+    {"65c802", CDISASM_CPU_GROUP_MOS65XX | 6u, 24, 0, 0, 0, NULL},
+    {"65802", CDISASM_CPU_GROUP_MOS65XX | 6u, 24, 0, 0, 0, "WDC 65C802 (24-bit logical addresses, 16-bit external bus)"},
+    {"65c816", CDISASM_CPU_GROUP_MOS65XX | 5u, 24, 0, 0, 0, NULL},
+    {"w65c816s", CDISASM_CPU_GROUP_MOS65XX | 5u, 24, 0, 0, 0, NULL},
+    {"65ce02", CDISASM_CPU_GROUP_MOS65XX | 7u, 16, 0, 0, 0, "CSG 65CE02"},
+    {"huc6280", CDISASM_CPU_GROUP_MOS65XX | 8u, 16, 0, 0, 0, "Hudson HuC6280"},
+#endif
     {"x86", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, "x86 32-bit"},
     {"x86-32", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, NULL},
     {"x64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, "x86-64"},
@@ -1059,12 +1142,18 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
     ctx->variant = named->variant;
     ctx->big_endian = ((CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC) &&
                        (endian < 0 ? named->big != 0 : endian != 0)) ||
-                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU;
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X;
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->m68k_features_remove = 0;
     ctx->ppc_features_remove = 0;
     ctx->spu_features_remove = 0;
+    ctx->m680x_dp = 0;
+    ctx->m680x_dp_known = false;
+    ctx->m680x_dp_pending = false;
+    ctx->mos65xx_state = 0;
+    ctx->z80_intel_syntax = false;
     ctx->ppc_vle = ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
 }
@@ -1132,10 +1221,15 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->variant = (uint32_t)variant;
         if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS)
             ctx->big_endian = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
-                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU;
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X;
         ctx->m68k_features_remove = 0;
         ctx->ppc_features_remove = 0;
         ctx->spu_features_remove = 0;
+        ctx->m680x_dp = 0;
+        ctx->m680x_dp_known = false;
+        ctx->m680x_dp_pending = false;
+        ctx->mos65xx_state = 0;
+        ctx->z80_intel_syntax = false;
         ctx->ppc_vle =
             ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
@@ -1215,6 +1309,8 @@ static int xc_gnu_directive(xc_context *ctx, const char *word, char *text, const
     for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); ++i)
         if (xc_equal(word, ignored[i])) return 1;
     if (!strncmp(word, ".cfi_", 5)) return 1;
+    if (xc_equal(word, ".db")) return xc_data(ctx, text, 1, 0);
+    if (xc_equal(word, ".dw")) return xc_data(ctx, text, 2, 0);
     if (xc_equal(word, ".byte")) return xc_data(ctx, text, 1, 0);
     if (xc_equal(word, ".half") || xc_equal(word, ".hword") || xc_equal(word, ".short") || xc_equal(word, ".2byte")) return xc_data(ctx, text, 2, 0);
     if (xc_equal(word, ".word"))
@@ -1318,6 +1414,25 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         text = xc_trim(text);
         if (word[0] == '#') return 1;
     }
+    if (xc_equal(word, ".dp")) {
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_M680X)
+            return xc_error(ctx, ".dp applies to M680X processors");
+        return xc_m680x_directive(ctx, word, text);
+    }
+    if (xc_equal(word, ".adl")) {
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
+            return xc_error(ctx, ".adl applies to eZ80 processors");
+        return xc_z80_directive(ctx, word, text);
+    }
+    if (xc_equal(word, ".syntax")) {
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
+            return xc_error(ctx, ".syntax applies to Z80-family processors");
+        return xc_z80_directive(ctx, word, text);
+    }
+    if (word[0] == '.' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MOS65XX) {
+        int handled = xc_mos65xx_directive(ctx, word, text);
+        if (handled >= 0) return handled;
+    }
     if (word[0] == '.') {
         int handled = xc_gnu_directive(ctx, word, text, original_text);
         if (handled >= 0) return handled;
@@ -1403,6 +1518,29 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
             return 1;
         }
         return xc_grow(ctx, padding);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
+        instruction.mnemonic = word;
+        instruction.operands[0] = text;
+        instruction.count = *text ? 1u : 0u;
+        if (!xc_m680x_processor_valid(ctx) || !xc_encode_m680x(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z80) {
+        int count = xc_split_impl(text, instruction.operands, 8, 1);
+        if (count < 0) return xc_error(ctx, "invalid Z80 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_z80_processor_valid(ctx) || !xc_encode_z80(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MOS65XX) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_mos65xx_processor_valid(ctx) || !xc_encode_mos65xx(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
     }
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
         int count = xc_split(text, instruction.operands, 8);
@@ -1644,6 +1782,12 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->m68k_features_remove = 0;
     ctx->ppc_features_remove = 0;
     ctx->spu_features_remove = 0;
+    ctx->m680x_dp = 0;
+    ctx->m680x_dp_known = false;
+    ctx->m680x_dp_pending = false;
+    ctx->mos65xx_state = (program->options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
+    ctx->z80_intel_syntax = (program->options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
+    if (!xc_processor_valid(ctx)) return 0;
     for (index = 0; index < program->count; ++index) {
         xc_line *line = &program->lines[index];
         size_t begin = program->offset;
@@ -1718,6 +1862,10 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     ctx.variant = program.options.variant;
     ctx.big_endian = (program.options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx.ppc_vle = (program.options.flags & XXASM_FLAG_PPC_VLE) != 0;
+    ctx.mos65xx_state = (program.options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
+    ctx.z80_intel_syntax = (program.options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
+    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX))
+        return xc_error(&ctx, "unknown or unavailable architecture option flags");
     if (!source || !result) return xc_error(&ctx, "source and result are required");
     if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
     if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
@@ -1860,6 +2008,21 @@ int xxasm_has_ppc(void)
     return XXASM_ENABLE_PPC;
 }
 
+int xxasm_has_m680x(void)
+{
+    return XXASM_ENABLE_M680X;
+}
+
+int xxasm_has_z80(void)
+{
+    return XXASM_ENABLE_Z80;
+}
+
+int xxasm_has_mos65xx(void)
+{
+    return XXASM_ENABLE_MOS65XX;
+}
+
 int xxasm_has_spu(void)
 {
     return XXASM_ENABLE_SPU;
@@ -1877,6 +2040,9 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
     if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K && !XXASM_ENABLE_M68K) return 0;
     if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC && !XXASM_ENABLE_PPC) return 0;
     if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU && !XXASM_ENABLE_SPU) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MOS65XX && !XXASM_ENABLE_MOS65XX) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_Z80 && !XXASM_ENABLE_Z80) return 0;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X && !XXASM_ENABLE_M680X) return 0;
     memset(&ctx, 0, sizeof(ctx));
     xc_select_processor(&ctx, named, endian);
     options->processor = ctx.processor;
@@ -1884,7 +2050,7 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
     options->revision = ctx.revision;
     options->variant = ctx.variant;
     options->flags =
-        (options->flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE)) | (ctx.big_endian ? XXASM_FLAG_BIG_ENDIAN : 0u) | (ctx.ppc_vle ? XXASM_FLAG_PPC_VLE : 0u);
+        (options->flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX)) | (ctx.big_endian ? XXASM_FLAG_BIG_ENDIAN : 0u) | (ctx.ppc_vle ? XXASM_FLAG_PPC_VLE : 0u);
     return 1;
 }
 

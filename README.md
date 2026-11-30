@@ -1,18 +1,64 @@
 # xxasm
 
 A C11 assembler and command-line tool for x86, ARM, MIPS, Motorola 68000,
-ColdFire, PowerPC, and SPU. It outputs raw instruction bytes. Coverage varies
+ColdFire, PowerPC, SPU, MOS 6502, Z80, and Motorola 8/16-bit families. It outputs raw instruction bytes. Coverage varies
 by CPU and operand form.
 
-Release **0.8.0** uses cdisasm **12.20.0**, including exact MPC5777M
-`e200z425bn3` and `e200z710n3` VLE profiles with LSP, scalar EFP and MPU
-forms. Every encoding is checked by typed decoding. The PPC catalog has
-43,853 exact independent assembly pairs, 40 equivalence-only pairs and
-64 unverified pairs; strict completeness remains failing. See
-[PPC coverage and remaining gaps](docs/ppc_coverage.md#final-remaining-gap-ledger).
+Unpublished version **0.9.0** uses cdisasm **12.21.0**. R6 adds CSG65CE02,
+HuC6280, enhanced HD6309 and eZ80 in 16-bit/ADL24 modes. Every encoding uses
+the public catalog and is checked by typed decoding. The opt-in NMOS/Z80
+profiles and enhanced HD6309 instructions are community-documented, not
+manufacturer-documented. The 31 retro profiles contain 6,900 public forms
+and 21,855 mode/state tuples;
+the retained R6 audits pass 393,194 exact byte round trips with zero internal
+gaps or mismatches. See [retro coverage and limitations](docs/retro_coverage.md).
+Existing PPC/SPU scope is preserved. Retained PPC evidence has 43,891 exact
+pairs, four equivalence-only pairs and 62 unverified pairs; strict completeness
+remains failing. See [PPC coverage and remaining gaps](docs/ppc_coverage.md#final-remaining-gap-ledger).
 
 Build with CMake and sibling checkouts of `xxfclib` and `cdisasm`.
 Link `xxasm::xxasm` or run `xxasm examples/x86.asm -o example.bin --hex`.
 
 See the [assembly guide](docs/ASSEMBLY.md) for syntax, build options, and the C API.
 License: [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+MOS65XX support includes documented 6502, common 65C02, Rockwell R65C02, WDC
+W65C02S, 65C816, 65C802, CSG65CE02 and HuC6280 profiles. See [MOS syntax and state](docs/mos65xx.md)
+for explicit E/M/X declarations, address qualifiers, exact opcode selectors,
+all 105 NMOS additions in `6502-undoc`, Z addressing and block transfers.
+Non-one-hot HuC6280 TAM/TMA masks are also community-documented, not
+manufacturer-documented. `XXASM_ENABLE_MOS65XX` defaults ON.
+
+`XXASM_ENABLE_Z80` enables documented `z80`, `8080`, `8085`, `z180`, `hd64180`
+and `sm83` (`gbz80`/`lr35902`) processors. These use fixed little-endian data and
+16-bit code addresses. Zilog syntax is the default; `.syntax intel` explicitly
+selects Intel mnemonics on 8080/8085 only. AF' is preserved as a register token.
+The public cdisasm form catalog supplies all encoding recipes and each candidate
+is verified by typed decoding. See [Z80 family syntax and coverage](docs/z80.md).
+Opt-in `z80-undoc` adds 1,076 independently witnessed community opcode cells;
+six ED candidates and six repeated/ED-prefix chains remain excluded.
+`ez80` defaults to 16-bit mode; `ez80-adl` defaults to 24-bit ADL mode.
+`.adl 0/1` declares mode without emitting instructions; `.s/.l/.is/.il`
+and combined suffixes select instruction widths. Existing profiles retain
+their decoding. The eZ80 profiles include qualified F91 transfers and reject
+source-illegal mixed-width immediate JP and repeated mode/index prefixes.
+
+`XXASM_ENABLE_M680X` enables the distinct Motorola and Hitachi `6800`, `6801`,
+`6803`, `hd6301`, `hd6303`, `6805`, `68hc05`, `68hc08`, `68hcs08`, `6809`,
+`hd6309`, `68hc11` and `68hc12` profiles. Operands and data words use fixed big endian.
+The 6809/HD6309 `.dp` declaration supplies explicit direct-page context; `.opXX` and
+`.pbXX` selectors preserve exact opcode and control encodings. Every candidate
+is checked by typed decoding. See [Motorola family syntax](docs/m680x.md).
+HD6309 adds E/F/W/Q/V/MD/zero registers, enhanced indexed forms, TFM, bit
+operations and divide/multiply instructions. These extensions are
+community-documented, not manufacturer-documented.
+
+Independent validation distinguishes exact mnemonic assembly from
+`raw_directive_two_decoders` evidence: after retaining failed/canonicalized
+mnemonic attempts, an independent assembler emits the exact bytes and two
+independent decoder lineages confirm class, length and applicable operands
+against the source and cdisasm. This closes the earlier 40 WDC NOP and six Z80
+ED aliases, plus 20 distinct eZ80 mode/forms, without awarding mnemonic credit
+or replacing internal catalog checks. The remaining AUG/PCR field limits,
+excluded Z80 cells and unsupported 4510/45GS02/CPU12 extensions are detailed
+in the coverage guide.

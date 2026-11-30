@@ -26,6 +26,9 @@ if(NOT TARGET cdisasm::cdisasm)
         endif()
         set(USE_ARCH_PPC ${XXASM_ENABLE_PPC})
         set(USE_ARCH_SPU ${XXASM_ENABLE_SPU})
+        set(USE_ARCH_MOS65XX ${XXASM_ENABLE_MOS65XX})
+        set(USE_ARCH_Z80 ${XXASM_ENABLE_Z80})
+        set(USE_ARCH_M680X ${XXASM_ENABLE_M680X})
         set(USE_DISASM_FORMAT ON)
         set(USE_EXTRA_OPCODES ON)
         set(_xxasm_saved_build_testing "${BUILD_TESTING}")
@@ -136,4 +139,79 @@ if(XXASM_ENABLE_SPU)
         endif()
     endif()
     unset(_xxasm_cdisasm_imported)
+endif()
+
+# MOS encoding consumes only the installed public recipe API.
+if(XXASM_ENABLE_MOS65XX AND NOT TARGET cdisasm::cdisasm_mos65xx)
+    message(FATAL_ERROR "XXASM_ENABLE_MOS65XX requires cdisasm::cdisasm_mos65xx with its public form API")
+endif()
+if(XXASM_ENABLE_MOS65XX)
+    get_target_property(_xxasm_mos_imported cdisasm::cdisasm IMPORTED)
+    if(_xxasm_mos_imported)
+        include(CheckCSourceCompiles)
+        set(_xxasm_mos_required "${CMAKE_REQUIRED_LIBRARIES}")
+        set(CMAKE_REQUIRED_LIBRARIES cdisasm::cdisasm)
+        unset(XXASM_CDISASM_HAS_MOS65XX_API CACHE)
+        check_c_source_compiles("#include <cdisasm/cdisasm_mos65xx.h>
+            #if !USE_ARCH_MOS65XX
+            #error MOS65XX is disabled
+            #endif
+            int main(void) { return !cdisasm_mos65xx_forms() + !cdisasm_mos65xx_form_count(); }"
+            XXASM_CDISASM_HAS_MOS65XX_API)
+        set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_mos_required}")
+        if(NOT XXASM_CDISASM_HAS_MOS65XX_API)
+            message(FATAL_ERROR "The external cdisasm lacks the enabled MOS65XX public form API required by xxasm")
+        endif()
+        unset(_xxasm_mos_required)
+    endif()
+    unset(_xxasm_mos_imported)
+endif()
+
+if(XXASM_ENABLE_Z80 AND NOT TARGET cdisasm::cdisasm_z80)
+    message(FATAL_ERROR "XXASM_ENABLE_Z80 requires cdisasm::cdisasm_z80 with its public form API")
+endif()
+if(XXASM_ENABLE_M680X AND NOT TARGET cdisasm::cdisasm_m680x)
+    message(FATAL_ERROR "XXASM_ENABLE_M680X requires cdisasm::cdisasm_m680x with its public form API")
+endif()
+if(XXASM_ENABLE_Z80)
+    get_target_property(_xxasm_mos_imported cdisasm::cdisasm IMPORTED)
+    if(_xxasm_mos_imported)
+        include(CheckCSourceCompiles)
+        set(_xxasm_mos_required "${CMAKE_REQUIRED_LIBRARIES}")
+        set(CMAKE_REQUIRED_LIBRARIES cdisasm::cdisasm)
+        unset(XXASM_CDISASM_HAS_Z80_API CACHE)
+        check_c_source_compiles("#include <cdisasm/cdisasm_z80.h>
+            #if !USE_ARCH_Z80
+            #error Z80 is disabled
+            #endif
+            int main(void) { return !cdisasm_z80_forms() + !cdisasm_z80_form_count(); }"
+            XXASM_CDISASM_HAS_Z80_API)
+        set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_mos_required}")
+        if(NOT XXASM_CDISASM_HAS_Z80_API)
+            message(FATAL_ERROR "The external cdisasm lacks the enabled Z80 public form API required by xxasm")
+        endif()
+        unset(_xxasm_mos_required)
+    endif()
+    unset(_xxasm_mos_imported)
+endif()
+if(XXASM_ENABLE_M680X)
+    get_target_property(_xxasm_mos_imported cdisasm::cdisasm IMPORTED)
+    if(_xxasm_mos_imported)
+        include(CheckCSourceCompiles)
+        set(_xxasm_mos_required "${CMAKE_REQUIRED_LIBRARIES}")
+        set(CMAKE_REQUIRED_LIBRARIES cdisasm::cdisasm)
+        unset(XXASM_CDISASM_HAS_M680X_API CACHE)
+        check_c_source_compiles("#include <cdisasm/cdisasm_m680x.h>
+            #if !USE_ARCH_M680X
+            #error M680X is disabled
+            #endif
+            int main(void) { return !cdisasm_m680x_forms() + !cdisasm_m680x_form_count(); }"
+            XXASM_CDISASM_HAS_M680X_API)
+        set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_mos_required}")
+        if(NOT XXASM_CDISASM_HAS_M680X_API)
+            message(FATAL_ERROR "The external cdisasm lacks the enabled M680X public form API required by xxasm")
+        endif()
+        unset(_xxasm_mos_required)
+    endif()
+    unset(_xxasm_mos_imported)
 endif()

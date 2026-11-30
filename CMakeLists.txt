@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(xxasm VERSION 0.8.0
+project(xxasm VERSION 0.9.0
     DESCRIPTION "Pure C flat-binary x86, ARM, MIPS, M68K, PowerPC and SPU assembler"
     LANGUAGES C)
 
@@ -29,6 +29,9 @@ option(XXASM_USE_EXTRA_OPCODES "Enable the additional xxasm opcode encoders" ON)
 option(XXASM_ENABLE_MIPS "Build the MIPS assembler backend (requires cdisasm MIPS)" ON)
 option(XXASM_ENABLE_M68K "Build the Motorola 68000-family assembler backend (requires cdisasm M68K)" ON)
 option(XXASM_ENABLE_PPC "Build the PowerPC assembler backend (requires cdisasm PPC)" ON)
+option(XXASM_ENABLE_MOS65XX "Build the MOS 6502/65C02/65816 assembler backend" ON)
+option(XXASM_ENABLE_Z80 "Build the Intel 8080/8085, Z80/Z180 and SM83 assembler backend" ON)
+option(XXASM_ENABLE_M680X "Build the Motorola 6800/6805/6809/68HC11/CPU12 assembler backend" ON)
 option(XXASM_ENABLE_SPU "Build the separate SPU assembler backend (requires cdisasm SPU)" ON)
 option(XXASM_BUILD_PACKAGE_TESTS "Run installed SPU package variant tests" ${_xxasm_tests_default})
 option(XXASM_USE_SYSTEM_CDISASM "Find an installed cdisasm package" OFF)
@@ -76,6 +79,21 @@ if(XXASM_ENABLE_SPU)
 else()
     set(XXASM_CONFIG_ENABLE_SPU 0)
 endif()
+if(XXASM_ENABLE_MOS65XX)
+    set(XXASM_CONFIG_ENABLE_MOS65XX 1)
+else()
+    set(XXASM_CONFIG_ENABLE_MOS65XX 0)
+endif()
+if(XXASM_ENABLE_Z80)
+    set(XXASM_CONFIG_ENABLE_Z80 1)
+else()
+    set(XXASM_CONFIG_ENABLE_Z80 0)
+endif()
+if(XXASM_ENABLE_M680X)
+    set(XXASM_CONFIG_ENABLE_M680X 1)
+else()
+    set(XXASM_CONFIG_ENABLE_M680X 0)
+endif()
 if(BUILD_SHARED_LIBS)
     set(XXASM_CONFIG_SHARED 1)
 else()
@@ -102,11 +120,29 @@ add_library(xxasm
     src/xxasm_mips.c
     src/xxasm_m68k.c
     src/xxasm_ppc.c
-    src/xxasm_spu.c)
+    src/xxasm_spu.c
+    src/xxasm_mos65xx.c
+    src/xxasm_z80.c
+    src/xxasm_m680x.c)
 if(XXASM_ENABLE_MIPS)
     target_sources(xxasm PRIVATE src/xxasm_mips_forms.inc)
 endif()
 add_library(xxasm::xxasm ALIAS xxasm)
+if(XXASM_ENABLE_MOS65XX)
+    add_library(xxasm_mos65xx INTERFACE)
+    add_library(xxasm::xxasm_mos65xx ALIAS xxasm_mos65xx)
+    target_link_libraries(xxasm_mos65xx INTERFACE xxasm)
+endif()
+if(XXASM_ENABLE_Z80)
+    add_library(xxasm_z80 INTERFACE)
+    add_library(xxasm::xxasm_z80 ALIAS xxasm_z80)
+    target_link_libraries(xxasm_z80 INTERFACE xxasm)
+endif()
+if(XXASM_ENABLE_M680X)
+    add_library(xxasm_m680x INTERFACE)
+    add_library(xxasm::xxasm_m680x ALIAS xxasm_m680x)
+    target_link_libraries(xxasm_m680x INTERFACE xxasm)
+endif()
 if(XXASM_ENABLE_SPU)
     add_library(xxasm_spu INTERFACE)
     add_library(xxasm::xxasm_spu ALIAS xxasm_spu)
@@ -188,6 +224,59 @@ if(XXASM_BUILD_TESTS)
     target_compile_features(xxasm_tests PRIVATE c_std_11)
     target_link_libraries(xxasm_tests PRIVATE xxasm::xxasm)
     add_test(NAME xxasm_tests COMMAND xxasm_tests)
+    if(XXASM_ENABLE_MOS65XX)
+        add_executable(xxasm_mos65xx_tests tests/test_mos65xx.c)
+        target_compile_features(xxasm_mos65xx_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_mos65xx_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_mos65xx_tests COMMAND xxasm_mos65xx_tests)
+        add_executable(xxasm_mos65xx_catalog_tests tests/test_mos65xx_catalog.c)
+        target_compile_features(xxasm_mos65xx_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_mos65xx_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_mos65xx_catalog_audit COMMAND xxasm_mos65xx_catalog_tests)
+        set_tests_properties(xxasm_mos65xx_tests xxasm_mos65xx_catalog_audit PROPERTIES LABELS mos65xx)
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND AND EXISTS "${XXASM_CDISASM_SOURCE_DIR}/tools/data/mos65xx/validation/inventory.json")
+            add_test(NAME xxasm_mos65xx_inventory_current COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_mos65xx_inventory.py" --check --cdisasm "${XXASM_CDISASM_SOURCE_DIR}")
+        endif()
+    endif()
+    if(XXASM_ENABLE_Z80)
+        add_executable(xxasm_z80_tests tests/test_z80.c)
+        target_compile_features(xxasm_z80_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_z80_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_z80_tests COMMAND xxasm_z80_tests)
+        add_executable(xxasm_z80_catalog_tests tests/test_z80_catalog.c)
+        target_compile_features(xxasm_z80_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_z80_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_z80_catalog_audit COMMAND xxasm_z80_catalog_tests)
+        set_tests_properties(xxasm_z80_tests xxasm_z80_catalog_audit PROPERTIES LABELS z80)
+        add_executable(xxasm_z80_ez80_catalog_tests tests/test_z80_ez80_catalog.c)
+        target_compile_features(xxasm_z80_ez80_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_z80_ez80_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_z80_ez80_catalog_audit COMMAND xxasm_z80_ez80_catalog_tests)
+        set_tests_properties(xxasm_z80_ez80_catalog_audit PROPERTIES LABELS "z80;ez80;catalog")
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND AND EXISTS "${XXASM_CDISASM_SOURCE_DIR}/tools/data/z80/validation/inventory.json")
+            add_test(NAME xxasm_z80_inventory_current COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_z80_inventory.py" --check --cdisasm "${XXASM_CDISASM_SOURCE_DIR}")
+        endif()
+    endif()
+    if(XXASM_ENABLE_M680X)
+        add_executable(xxasm_m680x_tests tests/test_m680x.c)
+        target_compile_features(xxasm_m680x_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_m680x_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_m680x_tests COMMAND xxasm_m680x_tests)
+        add_executable(xxasm_m680x_catalog_tests tests/test_m680x_catalog.c)
+        target_compile_features(xxasm_m680x_catalog_tests PRIVATE c_std_11)
+        target_link_libraries(xxasm_m680x_catalog_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_m680x_catalog_audit COMMAND xxasm_m680x_catalog_tests)
+        set_tests_properties(xxasm_m680x_tests xxasm_m680x_catalog_audit PROPERTIES LABELS m680x)
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND AND EXISTS "${XXASM_CDISASM_SOURCE_DIR}/tools/data/m680x/validation/inventory.json")
+            add_test(NAME xxasm_m680x_inventory_current COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_m680x_inventory.py" --check --cdisasm "${XXASM_CDISASM_SOURCE_DIR}")
+        endif()
+    endif()
     if(XXASM_ENABLE_SPU)
         add_executable(xxasm_spu_tests tests/test_spu.c)
         target_compile_features(xxasm_spu_tests PRIVATE c_std_11)
@@ -274,6 +363,36 @@ if(XXASM_BUILD_TESTS AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
             "-DPLATFORM:STRING=${CMAKE_GENERATOR_PLATFORM}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_spu_package.cmake")
     set_tests_properties(xxasm_spu_package_matrix PROPERTIES LABELS "spu;package;install" RUN_SERIAL TRUE TIMEOUT 2400)
+    add_test(NAME xxasm_mos65xx_package_matrix
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR:PATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DCDISASM_SOURCE_DIR:PATH=${XXASM_CDISASM_SOURCE_DIR}"
+            "-DXXFCLIB_SOURCE_DIR:PATH=${XXASM_XXFCLIB_SOURCE_DIR}"
+            "-DWORK_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/mos65xx-package-tests"
+            "-DGENERATOR:STRING=${CMAKE_GENERATOR}"
+            "-DPLATFORM:STRING=${CMAKE_GENERATOR_PLATFORM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_mos65xx_package.cmake")
+    set_tests_properties(xxasm_mos65xx_package_matrix PROPERTIES LABELS "mos65xx;package;install" RUN_SERIAL TRUE TIMEOUT 2400)
+    add_test(NAME xxasm_z80_package_matrix
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR:PATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DCDISASM_SOURCE_DIR:PATH=${XXASM_CDISASM_SOURCE_DIR}"
+            "-DXXFCLIB_SOURCE_DIR:PATH=${XXASM_XXFCLIB_SOURCE_DIR}"
+            "-DWORK_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/z80-package-tests"
+            "-DGENERATOR:STRING=${CMAKE_GENERATOR}"
+            "-DPLATFORM:STRING=${CMAKE_GENERATOR_PLATFORM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_z80_package.cmake")
+    set_tests_properties(xxasm_z80_package_matrix PROPERTIES LABELS "z80;package;install" RUN_SERIAL TRUE TIMEOUT 2400)
+    add_test(NAME xxasm_m680x_package_matrix
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR:PATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DCDISASM_SOURCE_DIR:PATH=${XXASM_CDISASM_SOURCE_DIR}"
+            "-DXXFCLIB_SOURCE_DIR:PATH=${XXASM_XXFCLIB_SOURCE_DIR}"
+            "-DWORK_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/m680x-package-tests"
+            "-DGENERATOR:STRING=${CMAKE_GENERATOR}"
+            "-DPLATFORM:STRING=${CMAKE_GENERATOR_PLATFORM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_m680x_package.cmake")
+    set_tests_properties(xxasm_m680x_package_matrix PROPERTIES LABELS "m680x;package;install" RUN_SERIAL TRUE TIMEOUT 2400)
 endif()
 
 if(XXASM_BUILD_CATALOG_TESTS)
@@ -302,13 +421,22 @@ endif()
 if(XXASM_INSTALL)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md CHANGELOG.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
-    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md
+    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs")
     install(FILES src/xxasm_x86_extra_manifest.json
         src/xxasm_arm_extra_sysregs.json tools/arm_extra_coverage.json
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/catalogs")
     install(DIRECTORY LICENSES/
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/licenses")
+    if(XXASM_ENABLE_MOS65XX)
+        install(TARGETS xxasm_mos65xx EXPORT xxasmTargets)
+    endif()
+    if(XXASM_ENABLE_Z80)
+        install(TARGETS xxasm_z80 EXPORT xxasmTargets)
+    endif()
+    if(XXASM_ENABLE_M680X)
+        install(TARGETS xxasm_m680x EXPORT xxasmTargets)
+    endif()
     if(XXASM_ENABLE_SPU)
         install(TARGETS xxasm_spu EXPORT xxasmTargets)
     endif()

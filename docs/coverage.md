@@ -210,3 +210,22 @@ audit; see [mips_coverage.md](mips_coverage.md). Every emitted MIPS word is
 decoded and printed by cdisasm and must reproduce the requested operands, so a
 form either encodes exactly or reports an error. The llvm-mc comparison checks
 that cdisasm's interpretation agrees with an independent assembler.
+
+## Retro 8/16-bit families
+
+Unpublished version 0.9.0 includes 31 MOS65XX, Intel/Z80/SM83/eZ80 and M680X
+profiles: 6,900 forms and 21,855 mode/state tuples. The retained R6 catalog
+audits pass 393,194 exact byte round trips with zero internal gaps/mismatches.
+R5 adds opt-in undocumented NMOS/Z80 profiles; R6 adds 65CE02, HuC6280,
+enhanced HD6309 and eZ80 modes. The undocumented profiles, HD6309 enhancements
+and non-one-hot HuC6280 TAM/TMA masks are community-documented, not
+manufacturer-documented.
+
+External evidence separates mnemonic output from raw-directive emission
+confirmed by two independent decoder lineages against the source and
+cdisasm. The latter closes the earlier 46 documented aliases and 20 distinct
+eZ80 mode/forms while retaining unsuccessful mnemonic attempts; it earns no
+mnemonic-assembly credit and does not replace internal catalog coverage. See
+the [retro coverage inventory and limitations](retro_coverage.md) for the
+remaining Z80 exclusions, AUG/PCR field limits, unsupported 4510/45GS02/CPU12
+extensions, and family operand/state contracts.

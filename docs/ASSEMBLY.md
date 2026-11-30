@@ -803,3 +803,15 @@ multiple-transfer formatting, APX metadata, and additive exact-form/alias
 validation APIs. These APIs let xxasm validate CPU and encoding
 identity for catalog forms whose structured operands the public decoder cannot
 yet return, while preserving implemented native reserved-operand checks.
+
+MOS 6502/65C02/65C816/65C802 syntax, width-state declarations, fixed little-endian
+data, `.db`/`.dw` aliases and exact reassembly are described in
+[MOS65XX assembly](mos65xx.md).
+
+For the Z80 family, use `processor z80`, `8080`, `8085`, `z180`, `hd64180` or
+`sm83`. Zilog syntax is the default. `.syntax intel` is an explicit 8080/8085
+choice; `.syntax zilog` restores the default. Processor selection resets the
+dialect. `ex af,af'` treats the apostrophe as part of the register while quoted
+characters and semicolon comments retain their existing meanings. Operands and
+data are little endian, and `endian` overrides are rejected. See `z80.md` for
+prefix scope, SM83 syntax and exact encoding selectors.

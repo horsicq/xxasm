@@ -35,6 +35,27 @@
 # define XXASM_ENABLE_SPU @XXASM_CONFIG_ENABLE_SPU@
 #endif
 
+#if defined(XXASM_ENABLE_MOS65XX) && XXASM_ENABLE_MOS65XX != @XXASM_CONFIG_ENABLE_MOS65XX@
+# error "XXASM_ENABLE_MOS65XX does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_MOS65XX
+# define XXASM_ENABLE_MOS65XX @XXASM_CONFIG_ENABLE_MOS65XX@
+#endif
+
+#if defined(XXASM_ENABLE_Z80) && XXASM_ENABLE_Z80 != @XXASM_CONFIG_ENABLE_Z80@
+# error "XXASM_ENABLE_Z80 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_Z80
+# define XXASM_ENABLE_Z80 @XXASM_CONFIG_ENABLE_Z80@
+#endif
+
+#if defined(XXASM_ENABLE_M680X) && XXASM_ENABLE_M680X != @XXASM_CONFIG_ENABLE_M680X@
+# error "XXASM_ENABLE_M680X does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_M680X
+# define XXASM_ENABLE_M680X @XXASM_CONFIG_ENABLE_M680X@
+#endif
+
 /* Library version (CMake project version); xxasm_version_string() returns it. */
 #define XXASM_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
 #define XXASM_VERSION_MINOR @PROJECT_VERSION_MINOR@

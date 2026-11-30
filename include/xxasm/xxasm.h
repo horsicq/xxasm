@@ -30,11 +30,17 @@ typedef enum xxasm_encoding {
 
 /* xxasm_options.flags */
 #define XXASM_FLAG_BIG_ENDIAN UINT32_C(1) /* MIPS/PPC: BE instructions/data. SPU: BE data only; instructions always BE. */
+#define XXASM_FLAG_MOS65XX_NATIVE UINT32_C(4)
+#define XXASM_FLAG_MOS65XX_M16 UINT32_C(8)
+#define XXASM_FLAG_MOS65XX_X16 UINT32_C(16)
+#define XXASM_FLAG_MOS65XX_STATE_MASK UINT32_C(28)
+/* Intel mnemonic dialect, only for the 8080/8085 profiles. */
+#define XXASM_FLAG_Z80_INTEL_SYNTAX UINT32_C(32)
 #define XXASM_FLAG_PPC_VLE UINT32_C(2)    /* PPC VLE instruction mode; instructions are always BE, data follows BIG_ENDIAN. */
 
 typedef struct xxasm_options {
     cdisasm_cpu_id processor; /* cdisasm CPU catalog ID. */
-    uint32_t mode;            /* cdisasm x86, ARM, MIPS, PPC or SPU mode, selected by CPU group. */
+    uint32_t mode;            /* CPU-group mode. For eZ80: 16 (Z80), 24 (ADL), or 0 (profile default). */
     uint64_t origin;
     xxasm_encoding encoding;
     size_t max_output_size; /* Zero selects the 64 MiB default limit. */
@@ -71,6 +77,13 @@ XXASM_API const char *xxasm_version_string(void);
  * "750cl", "gekko", "broadway", "ppc64", "970", "power4" through "power10"
  * ("g4" aliases "7450"). Server profiles default to mode64. PPC names default
  * to BE unless suffixed "le"; direct API callers set BIG_ENDIAN explicitly.
+ * MOS names include "6502", "65c02", "r65c02", "w65c02s", "65816",
+ * "65802", "65ce02" and "huc6280"; "6502-undoc" explicitly enables
+ * community-documented NMOS encodings.
+ * Their mode16/24 is code address width; see docs/mos65xx.md for E/M/X flags.
+ * "ez80" defaults to mode16, "ez80-adl" to mode24; .adl changes source state.
+ * "hd6309" includes community-documented, not manufacturer-documented
+ * enhanced instructions, available in both emulation and native execution modes.
  * SPU names: "spu", "cell-spu", "spu12-dp"; mode32 and BE data by default.
  * SPU instruction storage is always BE; BIG_ENDIAN selects data byte order.
  * Sets processor, mode, revision, variant and the byte-order flag. Returns zero
@@ -86,6 +99,11 @@ XXASM_API int xxasm_has_m68k(void);
 XXASM_API int xxasm_has_ppc(void);
 /* 1 when the separate SPU backend was built. */
 XXASM_API int xxasm_has_spu(void);
+/* MOS 6502/65C02/65816: little-endian data; mode16/24 is address width.
+ * 65816 flags explicitly declare E/M/X. Processor selection resets state. */
+XXASM_API int xxasm_has_mos65xx(void);
+XXASM_API int xxasm_has_z80(void);
+XXASM_API int xxasm_has_m680x(void);
 /* Returns the installed library's build setting, independently of caller flags. */
 XXASM_API int xxasm_has_extra_opcodes(void);
 

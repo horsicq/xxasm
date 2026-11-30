@@ -37,6 +37,11 @@ struct xc_context {
     bool ppc_fragment;             /* Last expression used PPC/SPU @l, @h or PPC @ha. */
     bool location_expression;      /* Last expression explicitly used . or $ as PC. */
     bool ppc_vle;                  /* Explicit VLE instruction storage mode. */
+    uint8_t m680x_dp;          /* Declarative 6809 direct-page context. */
+    bool m680x_dp_known;
+    bool m680x_dp_pending;
+    bool z80_intel_syntax;       /* Explicit 8080/8085 source dialect. */
+    uint32_t mos65xx_state;       /* Architecture-local NATIVE/M16/X16 bits0/1/2. */
     uint32_t spu_features_remove;  /* SPU dpcompare/mfc source restrictions. */
     uint32_t m68k_features_remove; /* `fpu off` / `pmmu off` (M68K). */
 };
@@ -83,6 +88,15 @@ void xc_mips_release(xc_context *ctx);
 int xc_mips_family_directive(xc_context *ctx, char *text, bool add);
 int xc_encode_ppc(xc_context *ctx, const xc_instruction *instruction);
 int xc_ppc_processor_valid(xc_context *ctx);
+int xc_encode_m680x(xc_context *ctx, const xc_instruction *instruction);
+int xc_m680x_processor_valid(xc_context *ctx);
+int xc_m680x_directive(xc_context *ctx, const char *word, const char *text);
+int xc_encode_z80(xc_context *ctx, const xc_instruction *instruction);
+int xc_z80_processor_valid(xc_context *ctx);
+int xc_z80_directive(xc_context *ctx, const char *word, const char *text);
+int xc_encode_mos65xx(xc_context *ctx, const xc_instruction *instruction);
+int xc_mos65xx_processor_valid(xc_context *ctx);
+int xc_mos65xx_directive(xc_context *ctx, const char *word, const char *text);
 int xc_encode_spu(xc_context *ctx, const xc_instruction *instruction);
 int xc_spu_processor_valid(xc_context *ctx);
 int xc_spu_option(xc_context *ctx, const char *option, const char *value);
