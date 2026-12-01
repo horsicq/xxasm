@@ -11,6 +11,8 @@
 #include <cdisasm/cdisasm_mos65xx.h>
 #if !USE_ARCH_MOS65XX
 #error "XXASM_ENABLE_MOS65XX requires cdisasm built with USE_ARCH_MOS65XX"
+#elif defined(CDISASM_MOS65XX_CPU_6502_UNDOC)
+#error "xxasm requires the cdisasm MOS65XX catalog with flag-based undocumented opcodes"
 #endif
 
 #define XM_TEXT 1024
@@ -24,6 +26,8 @@ static void xm_flags(const xc_context *ctx, cdisasm_decode_flags *flags)
 {
     cdisasm_decode_flags_reset(flags);
     flags->bitmap[0] = ctx->mos65xx_state;
+    if (ctx->undocumented && ctx->processor == CDISASM_MOS65XX_CPU_6502)
+        flags->bitmap[0] |= CDISASM_MOS65XX_DECODE_UNDOCUMENTED;
 }
 
 int xc_mos65xx_processor_valid(xc_context *ctx)
@@ -246,7 +250,7 @@ static int xm_try(xc_context *ctx, const xc_instruction *insn, uint32_t id)
         for (j = 0; j < count; ++j) bytes[op->offset + j] = (uint8_t)(value >> (8 * j));
     }
     if (cdisasm_mos65xx_decode(ctx->processor, ctx->mode, bytes, n, ctx->pc, &flags, &decoded) != n || decoded.status != CDISASM_STATUS_OK ||
-        decoded.form_id != id || decoded.name_id != form->name_id || decoded.flags != form->flags || decoded.state != ctx->mos65xx_state ||
+        decoded.form_id != id || decoded.name_id != form->name_id || decoded.flags != form->flags || decoded.state != flags.bitmap[0] ||
         decoded.operand_count != form->operand_count || decoded.address != ctx->pc || decoded.cpu_id != ctx->processor || decoded.mode != ctx->mode ||
         decoded.e != !(ctx->mos65xx_state & 1u) || decoded.m != !(ctx->mos65xx_state & 2u) || decoded.x != !(ctx->mos65xx_state & 4u) ||
         decoded.branch_target != branch_target || memcmp(decoded.bytes, bytes, n)) return 0;

@@ -13,6 +13,8 @@ static void usage(void)
          "  -p, --processor NAME   x86, x64, x86-16, arm, thumb, arm64, mips32r2, ...\n"
          "  --list-processors      Print accepted processor names\n"
          "  --org ADDRESS          Default origin (decimal or 0x hex)\n"
+         "  --undocumented         Enable supported undocumented opcodes (default)\n"
+         "  --no-undocumented      Disable catalog-gated undocumented opcodes\n"
          "  --encoding shortest|longest\n"
          "  --hex                  Print hexadecimal bytes to stdout\n"
          "  --version              Print version\n"
@@ -46,6 +48,8 @@ int main(int argc, char **argv)
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) { usage(); return 0; }
         if (!strcmp(arg, "--version")) { puts(xxasm_version_string()); return 0; }
         if (!strcmp(arg, "--hex")) { hex = 1; continue; }
+        if (!strcmp(arg, "--undocumented")) { options.flags &= ~XXASM_FLAG_NO_UNDOCUMENTED; continue; }
+        if (!strcmp(arg, "--no-undocumented")) { options.flags |= XXASM_FLAG_NO_UNDOCUMENTED; continue; }
         if (!strcmp(arg, "--list-processors")) { list_processors(); return 0; }
         if (!strcmp(arg, "-o") || !strcmp(arg, "--output")) {
             if (++index == argc || output_name) goto arguments;

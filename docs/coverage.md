@@ -213,11 +213,11 @@ that cdisasm's interpretation agrees with an independent assembler.
 
 ## Retro 8/16-bit families
 
-Unpublished version 0.9.0 includes 31 MOS65XX, Intel/Z80/SM83/eZ80 and M680X
+Unpublished version 0.9.0 includes 29 MOS65XX, Intel/Z80/SM83/eZ80 and M680X
 profiles: 6,900 forms and 21,855 mode/state tuples. The retained R6 catalog
 audits pass 393,194 exact byte round trips with zero internal gaps/mismatches.
-R5 adds opt-in undocumented NMOS/Z80 profiles; R6 adds 65CE02, HuC6280,
-enhanced HD6309 and eZ80 modes. The undocumented profiles, HD6309 enhancements
+The NMOS 6502 and Z80 profiles enable their undocumented opcodes by default.
+R6 adds 65CE02, HuC6280, enhanced HD6309 and eZ80 modes. The undocumented opcodes, HD6309 enhancements
 and non-one-hot HuC6280 TAM/TMA masks are community-documented, not
 manufacturer-documented.
 

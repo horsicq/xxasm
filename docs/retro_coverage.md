@@ -2,17 +2,17 @@
 
 The public cdisasm catalog supplies production encoding recipes. Separate
 source transcriptions supply the intended tuple sets. Tuples include CPU
-profile, explicit E/M/X state for 65816/65802, and current 16/24-bit mode for
+profile, undocumented-opcode flags for 6502/Z80, E/M/X state for 65816/65802, and current 16/24-bit mode for
 eZ80. The counts below are retained R6 catalog/oracle evidence for the
 unpublished versions above. Tests establish encoding behavior, not execution,
 timing or peripherals.
 
 | Family | Profiles | Forms | Intended tuples | Exact byte round trips |
 | --- | ---: | ---: | ---: | ---: |
-| MOS65XX | 9 | 516 | 4,101 | 57,414 |
-| Intel/Z80/SM83/eZ80 | 9 | 5,014 | 14,120 | 140,168 |
+| MOS65XX | 8 | 516 | 4,101 | 57,414 |
+| Intel/Z80/SM83/eZ80 | 8 | 5,014 | 14,120 | 140,168 |
 | M680X | 13 | 1,370 | 3,634 | 195,612 |
-| Total | 31 | 6,900 | 21,855 | 393,194 |
+| Total | 29 | 6,900 | 21,855 | 393,194 |
 
 Every intended tuple is sampled and every form is reached. Internal gaps and
 mismatches are zero. The eZ80 contribution is 64,372 exact byte round trips
@@ -32,13 +32,13 @@ decode-back or an internal exact round trip. GNU as/objdump count as one
 lineage, as do ca65/da65; all original rejections and canonicalizations remain.
 
 MOS profiles are `6502`, `65c02`, `r65c02`, `w65c02s`, `65816`, `65802`,
-`6502-undoc` (`6510` alias), `65ce02` and `huc6280`. The earlier documented
+`65ce02` and `huc6280`. The `6502` profile enables its undocumented NMOS opcodes by default. The earlier documented
 profiles retain 3,315 exact mnemonic witnesses and 40 WDC reserved-NOP tuples
 witnessed by independent raw-data assembly plus two decoders. All 105 NMOS
 additions use groepaz, "NMOS 6510 Unintended Opcodes - No More Secrets" v1.0
 (2025) and two independent oracle lineages. They are **community-documented,
 not manufacturer-documented**, including unstable encodings and JAM/KIL.
-All 256 opt-in cells are covered. The 35 duplicate additions without exact
+All 256 NMOS cells are covered. The 35 duplicate additions without exact
 mnemonic output retain two exact decoder witnesses, without mnemonic credit.
 
 65CE02 covers all 256 cells; HuC6280 covers 234 cells and rejects 22 holes.
@@ -55,14 +55,14 @@ inventory and oracle campaign. See [MOS syntax and state](mos65xx.md).
 
 The earlier Intel/Z80 profiles retain 4,924 tuples and 1,832 forms. Their 3,150
 documented tuples have 3,144 mnemonic and six ED63/ED6B raw-data/two-decoder
-witnesses. `z80-undoc` uses Young/Wilmans, "The Undocumented Z80 Documented"
+witnesses. The optional Z80 opcodes follow Young/Wilmans, "The Undocumented Z80 Documented"
 v0.93 (2012), with two independent lineages for 1,076 added cells. These are
 **community-documented, not manufacturer-documented**. The R2 candidate domain
 also includes two covered indexed-CB transitions, six excluded prefix chains
 and six ED cells lacking two agreeing witnesses: 5D/6D/7D disagree on RETN
 versus RETI, while 77/7F/FE lack a second NOP witness. The six prefix chains
 are DD/FD before DD/FD/ED. These exclusions remain; finite single ignored
-DD/FD prefixes are supported only by the opt-in profile.
+DD/FD prefixes are available on `z80` with its default undocumented-opcode setting.
 
 `ez80` and `ez80-adl` add 3,182 forms from 883 opcode cells and 1,416 legal
 width-prefix variants. Both profiles accept either declared mode, producing

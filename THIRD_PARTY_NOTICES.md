@@ -34,8 +34,8 @@ semantics are copied: placement is learned at run time from cdisasm.
 These engines use encoding facts and operand recipes. They do not link to XED,
 Keystone, LLVM, or another assembler engine at runtime.
 
-The opt-in `6502-undoc` (`6510`) and `z80-undoc` profiles are
-community-documented, not manufacturer-documented. Encoding facts are
+The optional undocumented opcodes for the NMOS 6502 and Z80 are
+community-documented. Encoding facts are
 original transcriptions from groepaz, "NMOS 6510 Unintended Opcodes - No More
 Secrets" v1.0 (2025), and Young/Wilmans, "The Undocumented Z80 Documented"
 v0.93 (2012), qualified by independent assembler/disassembler results.

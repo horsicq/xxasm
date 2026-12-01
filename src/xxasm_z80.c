@@ -10,6 +10,8 @@
 #include <cdisasm/cdisasm_z80.h>
 #if !USE_ARCH_Z80
 #error "XXASM_ENABLE_Z80 requires cdisasm built with USE_ARCH_Z80"
+#elif defined(CDISASM_Z80_CPU_Z80_UNDOC)
+#error "xxasm requires the cdisasm Z80 catalog with flag-based undocumented opcodes"
 #endif
 
 #define XZ_TEXT 1024
@@ -140,6 +142,8 @@ static int xz_try(xc_context *ctx, const xc_instruction *insn, uint32_t id)
     uint32_t address_mask = ctx->mode == 24 ? 0xffffffu : 0xffffu;
     uint32_t i, j, n, source = 0;
     cdisasm_decode_flags_reset(&flags);
+    if (ctx->undocumented && ctx->processor == CDISASM_Z80_CPU_Z80)
+        flags.bitmap[0] = CDISASM_Z80_DECODE_UNDOCUMENTED;
     n = cdisasm_z80_form_length(form,ctx->processor,ctx->mode,&flags);
     if (!n || n > sizeof(bytes) || ctx->pc > address_mask) return 0;
     for (i = 0; i < form->opcode_count; ++i) bytes[form->opcode_offsets[i]] = form->opcode_bytes[i];
@@ -192,7 +196,7 @@ static int xz_try(xc_context *ctx, const xc_instruction *insn, uint32_t id)
     if (source != insn->count) return 0;
     if (cdisasm_z80_decode(ctx->processor,ctx->mode,bytes,n,ctx->pc,&flags,&decoded) != n ||
         decoded.status != CDISASM_STATUS_OK || decoded.length != n || decoded.form_id != id || decoded.name_id != form->name_id ||
-        decoded.flags != form->flags || decoded.state || decoded.operand_count != form->operand_count ||
+        decoded.flags != form->flags || decoded.state != flags.bitmap[0] || decoded.operand_count != form->operand_count ||
         decoded.address != ctx->pc || decoded.cpu_id != ctx->processor || decoded.mode != ctx->mode ||
         decoded.branch_target != branch_target || memcmp(decoded.bytes,bytes,n)) return 0;
     for (i = 0; i < form->operand_count; ++i) {
@@ -230,7 +234,7 @@ int xc_encode_z80(xc_context *ctx, const xc_instruction *insn)
     xc_instruction alternate;
     /* IN (C) and IN F,(C) name the same flag-only operation. This spelling
      * normalization supplies no opcode recipe; the public catalog does that. */
-    if (ctx->processor == CDISASM_Z80_CPU_Z80_UNDOC &&
+    if (ctx->undocumented && ctx->processor == CDISASM_Z80_CPU_Z80 &&
         (xc_equal(insn->mnemonic,"in") ||
          (tolower((unsigned char)insn->mnemonic[0]) == 'i' &&
           tolower((unsigned char)insn->mnemonic[1]) == 'n' && insn->mnemonic[2] == '.')) && insn->count == 1 && xz_literal(insn->operands[0],"(c)")) {

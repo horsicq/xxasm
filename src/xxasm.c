@@ -864,7 +864,6 @@ static const xc_named_processor xc_processors[] = {
 #endif
 #if XXASM_ENABLE_Z80
     {"z80", CDISASM_CPU_GROUP_Z80 | 0u, 16, 0, 0, 0, "Zilog Z80 documented instructions"},
-    {"z80-undoc", CDISASM_CPU_GROUP_Z80 | 1u, 16, 0, 0, 0, "Z80 community-documented, not manufacturer-documented opcodes"},
     {"8080", CDISASM_CPU_GROUP_Z80 | 2u, 16, 0, 0, 0, "Intel 8080 (Zilog or explicit Intel syntax)"},
     {"8085", CDISASM_CPU_GROUP_Z80 | 3u, 16, 0, 0, 0, "Intel 8085 with RIM/SIM"},
     {"z180", CDISASM_CPU_GROUP_Z80 | 4u, 16, 0, 0, 0, "Zilog Z180 documented instructions"},
@@ -877,8 +876,6 @@ static const xc_named_processor xc_processors[] = {
 #endif
 #if XXASM_ENABLE_MOS65XX
     {"6502", CDISASM_CPU_GROUP_MOS65XX | 0u, 16, 0, 0, 0, "MOS 6502 documented instructions"},
-    {"6502-undoc", CDISASM_CPU_GROUP_MOS65XX | 1u, 16, 0, 0, 0, "NMOS 6502 community-documented, not manufacturer-documented opcodes"},
-    {"6510", CDISASM_CPU_GROUP_MOS65XX | 1u, 16, 0, 0, 0, NULL},
     {"65c02", CDISASM_CPU_GROUP_MOS65XX | 2u, 16, 0, 0, 0, "Common CMOS 65C02 instructions"},
     {"r65c02", CDISASM_CPU_GROUP_MOS65XX | 3u, 16, 0, 0, 0, "Rockwell R65C02 with bit instructions"},
     {"w65c02s", CDISASM_CPU_GROUP_MOS65XX | 4u, 16, 0, 0, 0, "WDC W65C02S"},
@@ -1153,6 +1150,7 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
     ctx->m680x_dp_known = false;
     ctx->m680x_dp_pending = false;
     ctx->mos65xx_state = 0;
+    ctx->undocumented = ctx->default_undocumented;
     ctx->z80_intel_syntax = false;
     ctx->ppc_vle = ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
@@ -1229,6 +1227,7 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->m680x_dp_known = false;
         ctx->m680x_dp_pending = false;
         ctx->mos65xx_state = 0;
+        ctx->undocumented = ctx->default_undocumented;
         ctx->z80_intel_syntax = false;
         ctx->ppc_vle =
             ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
@@ -1237,6 +1236,13 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->mips_family_add = ctx->mips_family_remove = 0;
     }
     return xc_processor_valid(ctx);
+}
+
+int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags)
+{
+    if (cdisasm_cpu_decode_flag_mask(ctx->processor, ctx->mode, flags) != CDISASM_STATUS_OK) return 0;
+    if (!ctx->undocumented) cdisasm_decode_flags_clear_bit(flags, CDISASM_X86_DECODE_BIT_UNDOCUMENTED);
+    return 1;
 }
 
 static int xc_verify_instruction(xc_context *ctx)
@@ -1251,7 +1257,7 @@ static int xc_verify_instruction(xc_context *ctx)
          * opcode capability enables. CPU capabilities are checked by decode.
          * Our output is little endian and never inside an IT block. */
         cdisasm_decode_flags_reset(&flags);
-    } else if (cdisasm_cpu_decode_flag_mask(ctx->processor, ctx->mode, &flags) != CDISASM_STATUS_OK) return xc_error(ctx, "invalid processor/mode combination");
+    } else if (!xc_x86_decode_flags(ctx, &flags)) return xc_error(ctx, "invalid processor/mode combination");
     if (cdisasm_decode(ctx->processor, ctx->mode, ctx->bytes, ctx->size, ctx->pc, &flags, &decoded) != ctx->size) {
         cdisasm_status status = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM ? decoded.arm.last_error_id : decoded.x86.last_error_id;
         return xc_error(ctx, "instruction is unavailable for this processor or encoding (%s)", cdisasm_status_string(status));
@@ -1428,6 +1434,12 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
             return xc_error(ctx, ".syntax applies to Z80-family processors");
         return xc_z80_directive(ctx, word, text);
+    }
+    if (xc_equal(word, ".undocumented")) {
+        if (xc_equal(text, "on")) ctx->undocumented = true;
+        else if (xc_equal(text, "off")) ctx->undocumented = false;
+        else return xc_error(ctx, ".undocumented requires on or off");
+        return 1;
     }
     if (word[0] == '.' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MOS65XX) {
         int handled = xc_mos65xx_directive(ctx, word, text);
@@ -1786,6 +1798,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->m680x_dp_known = false;
     ctx->m680x_dp_pending = false;
     ctx->mos65xx_state = (program->options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
+    ctx->undocumented = ctx->default_undocumented;
     ctx->z80_intel_syntax = (program->options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
     if (!xc_processor_valid(ctx)) return 0;
     for (index = 0; index < program->count; ++index) {
@@ -1863,9 +1876,13 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     ctx.big_endian = (program.options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx.ppc_vle = (program.options.flags & XXASM_FLAG_PPC_VLE) != 0;
     ctx.mos65xx_state = (program.options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
+    ctx.default_undocumented = (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED) == 0;
+    ctx.undocumented = ctx.default_undocumented;
     ctx.z80_intel_syntax = (program.options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
-    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX))
+    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX | XXASM_FLAG_UNDOCUMENTED | XXASM_FLAG_NO_UNDOCUMENTED))
         return xc_error(&ctx, "unknown or unavailable architecture option flags");
+    if ((program.options.flags & XXASM_FLAG_UNDOCUMENTED) && (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED))
+        return xc_error(&ctx, "conflicting undocumented opcode options");
     if (!source || !result) return xc_error(&ctx, "source and result are required");
     if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
     if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
@@ -2049,8 +2066,10 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
     options->mode = ctx.mode;
     options->revision = ctx.revision;
     options->variant = ctx.variant;
-    options->flags =
-        (options->flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX)) | (ctx.big_endian ? XXASM_FLAG_BIG_ENDIAN : 0u) | (ctx.ppc_vle ? XXASM_FLAG_PPC_VLE : 0u);
+    options->flags &= ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK |
+                        XXASM_FLAG_Z80_INTEL_SYNTAX);
+    if (ctx.big_endian) options->flags |= XXASM_FLAG_BIG_ENDIAN;
+    if (ctx.ppc_vle) options->flags |= XXASM_FLAG_PPC_VLE;
     return 1;
 }
 

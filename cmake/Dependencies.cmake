@@ -156,6 +156,9 @@ if(XXASM_ENABLE_MOS65XX)
             #if !USE_ARCH_MOS65XX
             #error MOS65XX is disabled
             #endif
+            #if defined(CDISASM_MOS65XX_CPU_6502_UNDOC) || !defined(CDISASM_MOS65XX_DECODE_UNDOCUMENTED) || !defined(CDISASM_MOS65XX_FLAG_UNDOCUMENTED)
+            #error MOS65XX requires the flag-based opcode catalog
+            #endif
             int main(void) { return !cdisasm_mos65xx_forms() + !cdisasm_mos65xx_form_count(); }"
             XXASM_CDISASM_HAS_MOS65XX_API)
         set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_mos_required}")
@@ -183,6 +186,9 @@ if(XXASM_ENABLE_Z80)
         check_c_source_compiles("#include <cdisasm/cdisasm_z80.h>
             #if !USE_ARCH_Z80
             #error Z80 is disabled
+            #endif
+            #if defined(CDISASM_Z80_CPU_Z80_UNDOC) || !defined(CDISASM_Z80_DECODE_UNDOCUMENTED) || !defined(CDISASM_Z80_FLAG_UNDOCUMENTED)
+            #error Z80 requires the flag-based opcode catalog
             #endif
             int main(void) { return !cdisasm_z80_forms() + !cdisasm_z80_form_count(); }"
             XXASM_CDISASM_HAS_Z80_API)

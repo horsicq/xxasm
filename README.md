@@ -6,9 +6,8 @@ by CPU and operand form.
 
 Unpublished version **0.9.0** uses cdisasm **12.21.0**. R6 adds CSG65CE02,
 HuC6280, enhanced HD6309 and eZ80 in 16-bit/ADL24 modes. Every encoding uses
-the public catalog and is checked by typed decoding. The opt-in NMOS/Z80
-profiles and enhanced HD6309 instructions are community-documented, not
-manufacturer-documented. The 31 retro profiles contain 6,900 public forms
+the public catalog and is checked by typed decoding. The optional NMOS 6502 and Z80 opcodes and the enhanced
+HD6309 instructions are community-documented. The 29 retro profiles contain 6,900 public forms
 and 21,855 mode/state tuples;
 the retained R6 audits pass 393,194 exact byte round trips with zero internal
 gaps or mismatches. See [retro coverage and limitations](docs/retro_coverage.md).
@@ -25,7 +24,7 @@ License: [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
 MOS65XX support includes documented 6502, common 65C02, Rockwell R65C02, WDC
 W65C02S, 65C816, 65C802, CSG65CE02 and HuC6280 profiles. See [MOS syntax and state](docs/mos65xx.md)
 for explicit E/M/X declarations, address qualifiers, exact opcode selectors,
-all 105 NMOS additions in `6502-undoc`, Z addressing and block transfers.
+all 105 optional undocumented NMOS opcodes on `6502`, Z addressing and block transfers.
 Non-one-hot HuC6280 TAM/TMA masks are also community-documented, not
 manufacturer-documented. `XXASM_ENABLE_MOS65XX` defaults ON.
 
@@ -35,13 +34,19 @@ and `sm83` (`gbz80`/`lr35902`) processors. These use fixed little-endian data an
 selects Intel mnemonics on 8080/8085 only. AF' is preserved as a register token.
 The public cdisasm form catalog supplies all encoding recipes and each candidate
 is verified by typed decoding. See [Z80 family syntax and coverage](docs/z80.md).
-Opt-in `z80-undoc` adds 1,076 independently witnessed community opcode cells;
+The default `z80` instruction set includes 1,076 independently witnessed community opcode cells;
 six ED candidates and six repeated/ED-prefix chains remain excluded.
 `ez80` defaults to 16-bit mode; `ez80-adl` defaults to 24-bit ADL mode.
 `.adl 0/1` declares mode without emitting instructions; `.s/.l/.is/.il`
 and combined suffixes select instruction widths. Existing profiles retain
 their decoding. The eZ80 profiles include qualified F91 transfers and reject
 source-illegal mixed-width immediate JP and repeated mode/index prefixes.
+
+Every processor profile enables its supported undocumented opcodes by default.
+Use `--no-undocumented` or set `XXASM_FLAG_NO_UNDOCUMENTED` to disable the
+catalog's switchable encodings on x86, NMOS 6502 and Z80. Use `.undocumented off` or `.undocumented on` to override that choice in source. A new `processor`
+directive restores the command-line or API setting. Each profile still
+enforces its CPU and mode restrictions.
 
 `XXASM_ENABLE_M680X` enables the distinct Motorola and Hitachi `6800`, `6801`,
 `6803`, `hd6301`, `hd6303`, `6805`, `68hc05`, `68hc08`, `68hcs08`, `6809`,

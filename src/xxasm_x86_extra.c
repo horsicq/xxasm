@@ -1097,7 +1097,7 @@ int xc_encode_x86_extra(xc_context *ctx, const xc_instruction *ins)
             }
     ins = &aliased;
     if (ins->count > 8) return xc_error(ctx, "too many x86 operands");
-    if (cdisasm_cpu_decode_flag_mask(ctx->processor, ctx->mode, &decode_flags) != CDISASM_STATUS_OK) return -1;
+    if (!xc_x86_decode_flags(ctx, &decode_flags)) return -1;
     if (!ins->count && (!strcmp(ins->mnemonic, "loadall286") || !strcmp(ins->mnemonic, "loadall") || !strcmp(ins->mnemonic, "vmgexit") ||
                         (!strcmp(ins->mnemonic, "montmul") && ctx->mode == 64))) {
         static const uint8_t loadall286[] = {0x0f, 0x05}, loadall[] = {0x0f, 0x07}, vmgexit[] = {0xf3, 0x0f, 0x01, 0xd9}, montmul[] = {0xf3, 0x0f, 0xa6, 0xc0};

@@ -7,12 +7,14 @@ E/M/X declaration, and its typed operands are checked before emission.
 Processors are `6502`, `65c02` (common CMOS baseline), `r65c02`, `w65c02s`
 (alias `65c02-wdc`), `65816` (aliases `65c816`, `w65c816s`) and `65802` (alias `65c802`).
 Names are case insensitive. 65802 has 24-bit logical addresses and a 16-bit
-external bus. `6502-undoc` (alias `6510`) explicitly enables all 256 NMOS
-opcode cells, including the 105 unintended encodings. These additions are
-**community-documented, not manufacturer-documented**. `6502` retains its
-151 documented cells. `65ce02` and `huc6280` provide the CSG and Hudson
-instruction sets, with 16-bit logical addresses. The CMOS profiles retain their vendor-specific
-instruction exclusions; selecting one never enables a union of all opcodes.
+external bus. In `xxasm`, `6502` accepts all 256 NMOS opcodes by default.
+Use `.undocumented off` in assembly or set `XXASM_FLAG_NO_UNDOCUMENTED` in the API
+to restrict assembly to the 151 manufacturer-documented opcodes. Use
+`.undocumented on` or `XXASM_FLAG_UNDOCUMENTED` to enable the other 105 opcodes
+explicitly. A `processor` directive restores the invocation’s undocumented
+opcode setting. Within the MOS family, only the NMOS `6502` catalog contains
+these instructions. `65ce02` and `huc6280` provide the CSG and Hudson
+instruction sets, with 16-bit logical addresses.
 
 Instructions and data are little endian. `endian` overrides and BIG_ENDIAN
 options are rejected. Mode16 describes classic logical code addresses; mode24
@@ -72,7 +74,7 @@ encoding contract, not CPU execution validation.
 capability. Installed packages expose component `mos65xx` and interface target
 `xxasm::xxasm_mos65xx`; enabled builds require cdisasm's matching public API.
 
-The opt-in NMOS forms follow groepaz, *NMOS 6510 Unintended Opcodes - No
+The 105 undocumented NMOS forms follow groepaz, *NMOS 6510 Unintended Opcodes - No
 More Secrets*, v1.0 (24 December 2025), pp3-4 and the individual definitions
 pp7-64. They are community-documented, not manufacturer-documented. The
 canonical spelling uses `slo`, `rla`, `sre`, `rra`, `sax`, `lax`, `dcp`, `isc`,
@@ -83,7 +85,7 @@ including `kil`, `xaa`, `ahx`, `lxa`, `sbx`, `asr`, `isb`, `ins`, `shs`,
 alias of `axs #$12`; `axs $12` aliases memory `sax $12`.
 
 ```asm
-processor 6502-undoc
+processor 6502
 slo ($12,x)
 ane #$34
 lxa #$56
@@ -108,8 +110,8 @@ covering class, length, addressing recipe and operands. 64tass and ca65 each
 assemble 70 cells exactly and canonicalize 35 duplicate opcodes; those35 receive
 no exact mnemonic-assembly credit. The 151 inherited documented cells retain
 their existing independent witnesses. Capstone5.0.7 lacks NMOS undocumented
-support and receives no witness credit. The strict community-profile campaign
-is separate from the documented-profile audits. Source URLs, editions, hashes,
+support and receives no witness credit. The undocumented-opcode campaign
+covers the 105 additional cells. Source URLs, editions, hashes,
 per-tuple witness kinds and narrowly bounded oracle differences are retained in
 the development evidence.
 

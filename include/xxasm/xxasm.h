@@ -36,6 +36,10 @@ typedef enum xxasm_encoding {
 #define XXASM_FLAG_MOS65XX_STATE_MASK UINT32_C(28)
 /* Intel mnemonic dialect, only for the 8080/8085 profiles. */
 #define XXASM_FLAG_Z80_INTEL_SYNTAX UINT32_C(32)
+/* Supported undocumented opcodes are enabled by default for every processor.
+ * Set NO_UNDOCUMENTED to disable catalog-gated forms. The two flags conflict. */
+#define XXASM_FLAG_UNDOCUMENTED UINT32_C(64)
+#define XXASM_FLAG_NO_UNDOCUMENTED UINT32_C(128)
 #define XXASM_FLAG_PPC_VLE UINT32_C(2)    /* PPC VLE instruction mode; instructions are always BE, data follows BIG_ENDIAN. */
 
 typedef struct xxasm_options {
@@ -78,8 +82,8 @@ XXASM_API const char *xxasm_version_string(void);
  * ("g4" aliases "7450"). Server profiles default to mode64. PPC names default
  * to BE unless suffixed "le"; direct API callers set BIG_ENDIAN explicitly.
  * MOS names include "6502", "65c02", "r65c02", "w65c02s", "65816",
- * "65802", "65ce02" and "huc6280"; "6502-undoc" explicitly enables
- * community-documented NMOS encodings.
+ * "65802", "65ce02" and "huc6280". The undocumented-opcode policy is global
+ * and is preserved when a processor is selected.
  * Their mode16/24 is code address width; see docs/mos65xx.md for E/M/X flags.
  * "ez80" defaults to mode16, "ez80-adl" to mode24; .adl changes source state.
  * "hd6309" includes community-documented, not manufacturer-documented

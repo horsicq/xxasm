@@ -41,6 +41,8 @@ struct xc_context {
     bool m680x_dp_known;
     bool m680x_dp_pending;
     bool z80_intel_syntax;       /* Explicit 8080/8085 source dialect. */
+    bool default_undocumented;  /* Invocation policy restored by each processor directive. */
+    bool undocumented;
     uint32_t mos65xx_state;       /* Architecture-local NATIVE/M16/X16 bits0/1/2. */
     uint32_t spu_features_remove;  /* SPU dpcompare/mfc source restrictions. */
     uint32_t m68k_features_remove; /* `fpu off` / `pmmu off` (M68K). */
@@ -74,6 +76,7 @@ char *xc_trim(char *text);
  * Returns -1 on unbalanced syntax or too many operands. */
 int xc_split(char *text, char **parts, size_t capacity);
 /* Range checks should be deferred while !ctx->final for unresolved layout. */
+int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags);
 int xc_encode_x86(xc_context *ctx, const xc_instruction *instruction);
 int xc_encode_arm(xc_context *ctx, const xc_instruction *instruction);
 /* Optional native catalog encoders: 1 success, -1 no matching form,
