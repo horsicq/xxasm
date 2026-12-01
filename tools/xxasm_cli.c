@@ -10,7 +10,7 @@ static void usage(void)
 {
     puts("xxasm - pure C flat binary assembler\n"
          "Usage: xxasm [options] input.asm -o output.bin\n"
-         "  -p, --processor NAME   x86, x64, x86-16, arm, thumb, arm64, mips32r2, ...\n"
+         "  -p, --processor NAME   Select a processor from --list-processors\n"
          "  --list-processors      Print accepted processor names\n"
          "  --org ADDRESS          Default origin (decimal or 0x hex)\n"
          "  --undocumented         Enable supported undocumented opcodes (default)\n"

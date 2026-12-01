@@ -1,5 +1,14 @@
 # xxasm
 
+All nine assembler families are enabled by default. Set any of the CMake options
+`XXASM_ENABLE_X86`, `XXASM_ENABLE_ARM`, `XXASM_ENABLE_MIPS`, `XXASM_ENABLE_M68K`,
+`XXASM_ENABLE_PPC`, `XXASM_ENABLE_SPU`, `XXASM_ENABLE_MOS65XX`, `XXASM_ENABLE_Z80`,
+or `XXASM_ENABLE_M680X` to `OFF` to omit that backend. The bundled cdisasm
+uses the same selection. Run `xxasm --list-processors` to see the profiles in
+your build. Assembly defaults to x86-32, then ARM A32, then the first enabled
+profile in that list.
+
+
 A C11 assembler and command-line tool for x86, ARM, MIPS, Motorola 68000,
 ColdFire, PowerPC, SPU, MOS 6502, Z80, and Motorola 8/16-bit families. It outputs raw instruction bytes. Coverage varies
 by CPU and operand form.

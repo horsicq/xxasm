@@ -64,7 +64,8 @@ typedef struct xxasm_error {
     char message[256];
 } xxasm_error;
 
-/* Defaults: generic x86, 32-bit, origin 0, shortest encodings. */
+/* Defaults to x86-32 when built, then ARM A32, then the first enabled profile.
+ * Origin is zero and encodings are shortest. */
 XXASM_API void xxasm_options_init(xxasm_options *options);
 /* Output is zeroed on entry and remains empty on error. Free prior output first.
  * Source is NUL-terminated. No external symbols, relocations or executable header.
@@ -95,6 +96,9 @@ XXASM_API const char *xxasm_version_string(void);
 XXASM_API int xxasm_options_set_processor(xxasm_options *options, const char *name);
 /* Enumerates processor names: returns NULL past the end. description may be NULL. */
 XXASM_API const char *xxasm_processor_name(size_t index, const char **description);
+/* Return 1 when the corresponding assembler backend is built. */
+XXASM_API int xxasm_has_x86(void);
+XXASM_API int xxasm_has_arm(void);
 /* Returns 1 when this library was built with MIPS support. */
 XXASM_API int xxasm_has_mips(void);
 /* 1 when the Motorola 68000-family backend was built. */

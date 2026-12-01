@@ -46,6 +46,13 @@ Targets are `xxasm::xxasm`, `xxasm_cli` (executable name `xxasm`) and
 | `XXASM_BUILD_CATALOG_TESTS` | OFF | Build the extended cdisasm catalog audit tool |
 | `XXASM_INSTALL` | ON at top level | Install/export CMake package |
 | `XXASM_USE_EXTRA_OPCODES` | ON | Build the additional catalog-based instruction encoders |
+| `XXASM_ENABLE_X86` | ON | Build the x86 encoder |
+| `XXASM_ENABLE_ARM` | ON | Build the ARM encoder |
+| `XXASM_ENABLE_MIPS` | ON | Build the MIPS encoder |
+| `XXASM_ENABLE_M68K` | ON | Build the Motorola 68000 encoder |
+| `XXASM_ENABLE_MOS65XX` | ON | Build the MOS 6502-family encoder |
+| `XXASM_ENABLE_Z80` | ON | Build the Z80-family encoder |
+| `XXASM_ENABLE_M680X` | ON | Build the Motorola 6800-family encoder |
 | `XXASM_ENABLE_PPC` | ON | Build the PowerPC encoder using cdisasm's public form table |
 | `XXASM_ENABLE_SPU` | ON | Build the separate SPU encoder using public cdisasm forms |
 | `XXASM_BUILD_PACKAGE_TESTS` | ON in the development tree | Run installed SPU feature/linkage/format matrices |
@@ -732,7 +739,7 @@ Encoding validation does not certify numerical behavior or hardware execution.
 
 [`samples/assemble_file.c`](../samples/assemble_file.c) is a small C program that
 reads an ASM file and writes its assembled bytes using the public xxasm API
-and xxfclib file I/O. It defaults to x86/32; `processor` and `org` directives
+and xxfclib file I/O. The sample defaults to x86/32 when enabled, then ARM A32, then the first enabled profile. The `processor` and `org` directives
 in the input select the target and origin. Assembly errors include the source
 line and leave an existing output file intact.
 

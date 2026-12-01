@@ -30,7 +30,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* Defaults to x86, 32-bit; processor and org directives override them. */
+    /* Source directives can override the default processor and origin. */
     xxasm_options_init(&options);
     assembled = xxasm_assemble_io(input, &options, &result, &error);
     if (!assembled)

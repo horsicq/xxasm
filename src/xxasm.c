@@ -800,22 +800,33 @@ static char *xc_word(char **text)
 
 static int xc_processor_valid(xc_context *ctx)
 {
-    uint32_t mask, bit = 0;
     if (ctx->z80_intel_syntax && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
         return xc_error(ctx, "Intel syntax flags require an 8080 or 8085 processor");
     if (ctx->mos65xx_state && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MOS65XX)
         return xc_error(ctx, "MOS65XX state flags require a 65816 processor");
+#if XXASM_ENABLE_X86
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_X86) {
-        mask = cdisasm_x86_cpu_mode_mask(ctx->processor);
+        uint32_t bit = 0;
+        uint32_t mask = cdisasm_x86_cpu_mode_mask(ctx->processor);
         if (ctx->mode == CDISASM_MODE_16) bit = CDISASM_X86_MODE_MASK_16;
         if (ctx->mode == CDISASM_MODE_32) bit = CDISASM_X86_MODE_MASK_32;
         if (ctx->mode == CDISASM_MODE_64) bit = CDISASM_X86_MODE_MASK_64;
-    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
-        mask = cdisasm_arm_decoder_mode_mask(ctx->processor);
+        if (ctx->revision || ctx->variant || ctx->big_endian) return xc_error(ctx, "revision, encoding variant and big-endian apply to MIPS only");
+        return (mask & bit) ? 1 : xc_error(ctx, "processor does not support the requested mode");
+    }
+#endif
+#if XXASM_ENABLE_ARM
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
+        uint32_t bit = 0;
+        uint32_t mask = cdisasm_arm_decoder_mode_mask(ctx->processor);
         if (ctx->mode == CDISASM_ARM_MODE_A32) bit = CDISASM_ARM_MODE_MASK_A32;
         if (ctx->mode == CDISASM_ARM_MODE_T32) bit = CDISASM_ARM_MODE_MASK_T32;
         if (ctx->mode == CDISASM_ARM_MODE_A64) bit = CDISASM_ARM_MODE_MASK_A64;
-    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
+        if (ctx->revision || ctx->variant || ctx->big_endian) return xc_error(ctx, "revision, encoding variant and big-endian apply to MIPS only");
+        return (mask & bit) ? 1 : xc_error(ctx, "processor does not support the requested mode");
+    }
+#endif
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS) {
         return xc_mips_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K) {
         return xc_m68k_processor_valid(ctx);
@@ -829,9 +840,7 @@ static int xc_processor_valid(xc_context *ctx)
         return xc_mos65xx_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) {
         return xc_spu_processor_valid(ctx);
-    } else return xc_error(ctx, "unknown cdisasm processor ID 0x%08x", (unsigned)ctx->processor);
-    if (ctx->revision || ctx->variant || ctx->big_endian) return xc_error(ctx, "revision, encoding variant and big-endian apply to MIPS only");
-    return (mask & bit) ? 1 : xc_error(ctx, "processor does not support the requested mode");
+    } else return xc_error(ctx, "unknown or disabled cdisasm processor ID 0x%08x", (unsigned)ctx->processor);
 }
 
 typedef struct xc_named_processor {
@@ -888,15 +897,20 @@ static const xc_named_processor xc_processors[] = {
     {"65ce02", CDISASM_CPU_GROUP_MOS65XX | 7u, 16, 0, 0, 0, "CSG 65CE02"},
     {"huc6280", CDISASM_CPU_GROUP_MOS65XX | 8u, 16, 0, 0, 0, "Hudson HuC6280"},
 #endif
+#if XXASM_ENABLE_X86
     {"x86", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, "x86 32-bit"},
     {"x86-32", CDISASM_CPU_X86, CDISASM_MODE_32, 0, 0, 0, NULL},
     {"x64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, "x86-64"},
     {"x86-64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, NULL},
     {"amd64", CDISASM_CPU_X86, CDISASM_MODE_64, 0, 0, 0, NULL},
     {"x86-16", CDISASM_CPU_X86, CDISASM_MODE_16, 0, 0, 0, "x86 16-bit"},
+#endif
+#if XXASM_ENABLE_SPU
     {"spu", CDISASM_CPU_GROUP_SPU | 0u, 32, 0, 0, 1, "SPU required ISA 1.0 (BE instructions)"},
     {"cell-spu", CDISASM_CPU_GROUP_SPU | 1u, 32, 0, 0, 1, "SPU ISA 1.0 with Cell/MFC channel names"},
     {"spu12-dp", CDISASM_CPU_GROUP_SPU | 2u, 32, 0, 0, 1, "SPU ISA 1.2 with optional DP compare/test"},
+#endif
+#if XXASM_ENABLE_PPC
     {"ppc32", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 1, "Classic 32-bit PowerPC baseline (big endian)"},
     {"ppc32le", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 0, "Classic 32-bit PowerPC baseline (little endian)"},
     {"ppc", CDISASM_CPU_GROUP_PPC | 0u, 32, 0, 0, 1, NULL},
@@ -957,6 +971,7 @@ static const xc_named_processor xc_processors[] = {
     {"ppc7450", CDISASM_CPU_GROUP_PPC | 7u, 32, 0, 0, 1, NULL},
     {"ppc7455", CDISASM_CPU_GROUP_PPC | 8u, 32, 0, 0, 1, NULL},
     {"ppc750cl", CDISASM_CPU_GROUP_PPC | 9u, 32, 0, 0, 1, NULL},
+#endif
 #if XXASM_ENABLE_M68K
     {"m68000", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, "Motorola 68000"},
     {"m68k", CDISASM_M68K_CPU_68000, 0, 0, 0, 1, NULL},
@@ -994,6 +1009,7 @@ static const xc_named_processor xc_processors[] = {
     {"mcf5475", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, "ColdFire MCF5475 (V4e)"},
     {"mcf5485", CDISASM_M68K_CPU_CFV4E, 0, 0, 0, 1, NULL},
 #endif
+#if XXASM_ENABLE_ARM
     {"arm", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, "Arm A32"},
     {"arm32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
     {"a32", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A32, 0, 0, 0, NULL},
@@ -1002,6 +1018,8 @@ static const xc_named_processor xc_processors[] = {
     {"arm64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, "Arm A64 (AArch64)"},
     {"aarch64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, NULL},
     {"a64", CDISASM_ARM_CPU_ANY, CDISASM_ARM_MODE_A64, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_MIPS
     /* Generic MIPS: ISA revision with every optional unit available. Names
      * take an optional "el" (little-endian) or "eb" (big-endian) suffix. */
     {"mips", XC_MIPS_ANY, 32, 33, 0, 1, "MIPS32 Release 2 (alias of mips32r2)"},
@@ -1100,6 +1118,8 @@ static const xc_named_processor xc_processors[] = {
     {"jz4780", XC_MIPS_ID(60), 32, 0, 0, 0, "Ingenic JZ4780 (MXU)"},
     {"x1000", XC_MIPS_ID(61), 32, 0, 0, 0, "Ingenic X1000"},
     {"m200", XC_MIPS_ID(62), 32, 0, 0, 0, "Ingenic M200"},
+#endif
+    {NULL, 0, 0, 0, 0, 0, NULL}
 };
 
 static const xc_named_processor *xc_find_processor(const char *name, int *endian)
@@ -1109,13 +1129,13 @@ static const xc_named_processor *xc_find_processor(const char *name, int *endian
     *endian = -1;
     if (length >= sizeof(lowered)) return NULL;
     for (index = 0; index <= length; ++index) lowered[index] = (char)tolower((unsigned char)name[index]);
-    for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+    for (index = 0; xc_processors[index].name; ++index)
         if (!strcmp(lowered, xc_processors[index].name)) return &xc_processors[index];
     /* Explicit PPC byte-order suffix, including named CPU profiles. */
     if (length > 2 && (!strcmp(lowered + length - 2, "le") || !strcmp(lowered + length - 2, "be"))) {
         *endian = lowered[length - 2] == 'b';
         lowered[length - 2] = 0;
-        for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+        for (index = 0; xc_processors[index].name; ++index)
             if (!strcmp(lowered, xc_processors[index].name) && CDISASM_CPU_GROUP_OF(xc_processors[index].processor) == CDISASM_CPU_GROUP_PPC)
                 return &xc_processors[index];
         lowered[length - 2] = (char)tolower((unsigned char)name[length - 2]);
@@ -1124,7 +1144,7 @@ static const xc_named_processor *xc_find_processor(const char *name, int *endian
     if (length > 2 && (!strcmp(lowered + length - 2, "el") || !strcmp(lowered + length - 2, "eb"))) {
         *endian = lowered[length - 1] == 'b';
         lowered[length - 2] = 0;
-        for (index = 0; index < sizeof(xc_processors) / sizeof(xc_processors[0]); ++index)
+        for (index = 0; xc_processors[index].name; ++index)
             if (!strcmp(lowered, xc_processors[index].name) && CDISASM_CPU_GROUP_OF(xc_processors[index].processor) == CDISASM_CPU_GROUP_MIPS)
                 return &xc_processors[index];
     }
@@ -1210,7 +1230,7 @@ static int xc_processor(xc_context *ctx, char *text)
         int count = xc_split(text, parts, 4);
         if (count < 2 || !xc_eval(ctx, parts[0], &cpu) || !xc_eval(ctx, parts[1], &mode) || (count > 2 && !xc_eval(ctx, parts[2], &revision)) ||
             (count > 3 && !xc_eval(ctx, parts[3], &variant)))
-            return xc_error(ctx, "processor requires a known name (x86, x64, arm, thumb, arm64, mips32r2, ...) or CPU_ID, MODE[, REVISION[, ENCODING]]");
+            return xc_error(ctx, "processor requires a known name or CPU_ID, MODE[, REVISION[, ENCODING]]");
         if (cpu > UINT32_MAX || mode > UINT32_MAX || revision > UINT32_MAX || variant > UINT32_MAX || ctx->unresolved)
             return xc_error(ctx, "processor ID, mode, revision and encoding must be known 32-bit constants");
         ctx->processor = (cdisasm_cpu_id)cpu;
@@ -1238,6 +1258,7 @@ static int xc_processor(xc_context *ctx, char *text)
     return xc_processor_valid(ctx);
 }
 
+#if XXASM_ENABLE_X86
 int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags)
 {
     if (cdisasm_cpu_decode_flag_mask(ctx->processor, ctx->mode, flags) != CDISASM_STATUS_OK) return 0;
@@ -1245,25 +1266,13 @@ int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags)
     return 1;
 }
 
-static int xc_verify_instruction(xc_context *ctx)
+static int xc_verify_x86(xc_context *ctx)
 {
     cdisasm_decode_flags flags;
-    union {
-        cdisasm_x86_instruction x86;
-        cdisasm_arm_instruction arm;
-    } decoded;
-    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
-        /* ARM flags are stream properties (big endian / inside IT), not
-         * opcode capability enables. CPU capabilities are checked by decode.
-         * Our output is little endian and never inside an IT block. */
-        cdisasm_decode_flags_reset(&flags);
-    } else if (!xc_x86_decode_flags(ctx, &flags)) return xc_error(ctx, "invalid processor/mode combination");
-    if (cdisasm_decode(ctx->processor, ctx->mode, ctx->bytes, ctx->size, ctx->pc, &flags, &decoded) != ctx->size) {
-        cdisasm_status status = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM ? decoded.arm.last_error_id : decoded.x86.last_error_id;
-        return xc_error(ctx, "instruction is unavailable for this processor or encoding (%s)", cdisasm_status_string(status));
-    }
-    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM && (decoded.arm.instruction_flags & CDISASM_ARM_INSTRUCTION_FLAG_ILLEGAL))
-        return xc_error(ctx, "instruction operands are illegal or unpredictable for this processor");
+    cdisasm_x86_instruction decoded;
+    if (!xc_x86_decode_flags(ctx, &flags)) return xc_error(ctx, "invalid processor/mode combination");
+    if (cdisasm_decode(ctx->processor, ctx->mode, ctx->bytes, ctx->size, ctx->pc, &flags, &decoded) != ctx->size)
+        return xc_error(ctx, "instruction is unavailable for this processor or encoding (%s)", cdisasm_status_string(decoded.last_error_id));
     return 1;
 }
 
@@ -1299,6 +1308,22 @@ static bool xc_x86_catalog_operand(const xc_instruction *instruction)
     }
     return false;
 }
+
+#endif
+
+#if XXASM_ENABLE_ARM
+static int xc_verify_arm(xc_context *ctx)
+{
+    cdisasm_decode_flags flags;
+    cdisasm_arm_instruction decoded;
+    cdisasm_decode_flags_reset(&flags);
+    if (cdisasm_decode(ctx->processor, ctx->mode, ctx->bytes, ctx->size, ctx->pc, &flags, &decoded) != ctx->size)
+        return xc_error(ctx, "instruction is unavailable for this processor or encoding (%s)", cdisasm_status_string(decoded.last_error_id));
+    if (decoded.instruction_flags & CDISASM_ARM_INSTRUCTION_FLAG_ILLEGAL)
+        return xc_error(ctx, "instruction operands are illegal or unpredictable for this processor");
+    return 1;
+}
+#endif
 
 static int xc_statement(xc_context *ctx, char *text, const char *original_text);
 
@@ -1635,6 +1660,7 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         if (!xc_encode_m68k(ctx, &instruction)) return 0;
         return xc_append(ctx, ctx->bytes, ctx->size);
     }
+#if XXASM_ENABLE_X86 || XXASM_ENABLE_ARM
     for (;;) {
         if (xc_equal(word, "{load}")) instruction.direction = 1;
         else if (xc_equal(word, "{store}")) instruction.direction = 2;
@@ -1712,6 +1738,7 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     if (!xc_processor_valid(ctx)) return 0;
     ctx->size = 0;
     ctx->catalog_verified = false;
+#if XXASM_ENABLE_X86
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_X86) {
         xc_context trial = *ctx;
         xxasm_error trial_error = {0};
@@ -1742,7 +1769,12 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
 #endif
         }
         if (ctx->size > 15) return xc_error(ctx, "x86 instruction exceeds 15 bytes");
-    } else {
+        if (ctx->final && !ctx->catalog_verified && !xc_verify_x86(ctx)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+#endif
+#if XXASM_ENABLE_ARM
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARM) {
         xc_context trial = *ctx;
         xxasm_error trial_error = {0};
         if (instruction.direction || instruction.rex || instruction.address_size || instruction.lock || instruction.repeat || instruction.segment ||
@@ -1767,9 +1799,12 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
             return 0;
 #endif
         }
+        if (ctx->final && !ctx->catalog_verified && !xc_verify_arm(ctx)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
     }
-    if (ctx->final && !ctx->catalog_verified && !xc_verify_instruction(ctx)) return 0;
-    return xc_append(ctx, ctx->bytes, ctx->size);
+#endif
+#endif
+    return xc_error(ctx, "processor backend is disabled");
 }
 
 static int xc_pass(xc_context *ctx, xc_program *program)
@@ -1846,8 +1881,13 @@ void xxasm_options_init(xxasm_options *options)
 {
     if (!options) return;
     memset(options, 0, sizeof(*options));
-    options->processor = CDISASM_CPU_X86;
-    options->mode = CDISASM_MODE_32;
+#if XXASM_ENABLE_X86
+    xxasm_options_set_processor(options, "x86");
+#elif XXASM_ENABLE_ARM
+    xxasm_options_set_processor(options, "arm");
+#else
+    xxasm_options_set_processor(options, xc_processors[0].name);
+#endif
     options->encoding = XXASM_ENCODING_SHORTEST;
     options->max_output_size = XC_DEFAULT_LIMIT;
 }
@@ -2010,6 +2050,16 @@ int xxasm_has_extra_opcodes(void)
     return XXASM_USE_EXTRA_OPCODES;
 }
 
+int xxasm_has_x86(void)
+{
+    return XXASM_ENABLE_X86;
+}
+
+int xxasm_has_arm(void)
+{
+    return XXASM_ENABLE_ARM;
+}
+
 int xxasm_has_mips(void)
 {
     return XXASM_ENABLE_MIPS;
@@ -2053,13 +2103,6 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
     if (!options || !name) return 0;
     named = xc_find_processor(name, &endian);
     if (!named) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS && !XXASM_ENABLE_MIPS) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K && !XXASM_ENABLE_M68K) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC && !XXASM_ENABLE_PPC) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU && !XXASM_ENABLE_SPU) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MOS65XX && !XXASM_ENABLE_MOS65XX) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_Z80 && !XXASM_ENABLE_Z80) return 0;
-    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X && !XXASM_ENABLE_M680X) return 0;
     memset(&ctx, 0, sizeof(ctx));
     xc_select_processor(&ctx, named, endian);
     options->processor = ctx.processor;
@@ -2075,7 +2118,7 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
 
 const char *xxasm_processor_name(size_t index, const char **description)
 {
-    if (index >= sizeof(xc_processors) / sizeof(xc_processors[0])) return NULL;
+    if (index >= sizeof(xc_processors) / sizeof(xc_processors[0]) || !xc_processors[index].name) return NULL;
     if (description) *description = xc_processors[index].description;
     return xc_processors[index].name;
 }

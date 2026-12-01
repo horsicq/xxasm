@@ -8,6 +8,18 @@
 #ifndef XXASM_USE_EXTRA_OPCODES
 # define XXASM_USE_EXTRA_OPCODES @XXASM_CONFIG_EXTRA_OPCODES@
 #endif
+#if defined(XXASM_ENABLE_X86) && XXASM_ENABLE_X86 != @XXASM_CONFIG_ENABLE_X86@
+# error "XXASM_ENABLE_X86 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_X86
+# define XXASM_ENABLE_X86 @XXASM_CONFIG_ENABLE_X86@
+#endif
+#if defined(XXASM_ENABLE_ARM) && XXASM_ENABLE_ARM != @XXASM_CONFIG_ENABLE_ARM@
+# error "XXASM_ENABLE_ARM does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_ARM
+# define XXASM_ENABLE_ARM @XXASM_CONFIG_ENABLE_ARM@
+#endif
 #if defined(XXASM_ENABLE_MIPS) && XXASM_ENABLE_MIPS != @XXASM_CONFIG_ENABLE_MIPS@
 # error "XXASM_ENABLE_MIPS does not match the xxasm library configuration"
 #endif
