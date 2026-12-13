@@ -19,13 +19,7 @@ typedef struct xc_symbol {
     size_t local_line; /* SPU numeric label definition; zero for named symbols. */
 } xc_symbol;
 
-typedef struct xc_line {
-    char *body;
-    size_t number;
-    size_t symbol; /* SIZE_MAX unless this line defines a symbol. */
-    bool equ;
-    size_t size;
-} xc_line;
+
 
 typedef struct xc_program {
     xc_line *lines;
@@ -130,8 +124,8 @@ static int xc_strip_comment(xc_context *ctx, char *text)
             /* Preserve the bounded AF token before processor expressions resolve.
              * Only the Z80 operand parser accepts it as a register. */
         } else if (*text == '\'' || *text == '"') quote = *text;
-        else if (*text == ';' || (*text == '/' && text[1] == '/') ||
-                 (*text == '#' && (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU))) {
+        else if ((*text == ';' && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_IA64) || (*text == '/' && text[1] == '/') ||
+                 (*text == '#' && (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64))) {
             *text = 0;
             return 1;
         }
@@ -533,6 +527,36 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
     if (!strncmp(start, "\xEF\xBB\xBF", 3)) start += 3;
     while (*start) {
         const char *end = strchr(start, '\n');
+        bool ia_token = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64;
+        if (ia_token) {
+            while (*start == ' ' || *start == '\t' || *start == '\r' || *start == ';' || *start == '\n') {
+                if (start[0] == ';' && start[1] == ';') break;
+                if (*start == '\n') ++number;
+                ++start;
+            }
+            if (!*start) break;
+            if (*start == '#' || (start[0] == '/' && start[1] == '/')) {
+                start = strchr(start, '\n');
+                if (!start) break;
+                continue;
+            }
+            if (*start == '{' || *start == '}') end = start + 1;
+            else if (start[0] == ';' && start[1] == ';') end = start + 2;
+            else {
+                char quote = 0;
+                end = start;
+                while (*end && *end != '\n') {
+                    if (quote) {
+                        if (*end == '\\' && end[1] && end[1] != '\n') ++end;
+                        else if (*end == quote) quote = 0;
+                    } else if (*end == '\'' || *end == '"') quote = *end;
+                    else if (*end == ';' || *end == '{' || *end == '}' || *end == '#' || (end[0] == '/' && end[1] == '/')) break;
+                    ++end;
+                }
+                if (*start == '.' && strlen(start) >= 4 && strchr("mMbB", start[1]) &&
+                    strchr("mMiIfFbBlL", start[2]) && strchr("iIfFbBxX", start[3]) && isspace((unsigned char)start[4])) end = start + 4;
+            }
+        }
         char *copy, *body, *name_end;
         xc_line line;
         xc_line *lines;
@@ -649,13 +673,13 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
             lines[program->count++] = line;
         } else xx_mem_free(copy);
         if (!end) break;
-        start = end + 1;
-        ++number;
+        if (ia_token) { start = end; }
+        else { start = end + 1; ++number; }
     }
     return 1;
 }
 
-static int xc_append(xc_context *ctx, const void *bytes, size_t size)
+int xc_append(xc_context *ctx, const void *bytes, size_t size)
 {
     xc_program *program = (xc_program *)ctx->user;
     size_t limit = program->options.max_output_size;
@@ -800,6 +824,7 @@ static char *xc_word(char **text)
 
 static int xc_processor_valid(xc_context *ctx)
 {
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64) return xc_ia64_processor_valid(ctx);
 #if XXASM_USE_VBPCODE
     if (XC_IS_VB(ctx)) return ctx->mode == (ctx->processor & 0xFFu) && !ctx->revision && !ctx->variant && !ctx->big_endian
         ? 1 : xc_error(ctx, "invalid VB P-code mode/options");
@@ -860,6 +885,14 @@ typedef struct xc_named_processor {
 #define XC_MIPS_ANY (CDISASM_CPU_GROUP_MIPS | UINT32_C(0))
 #define XC_MIPS_ID(n) (CDISASM_CPU_GROUP_MIPS | UINT32_C(n))
 static const xc_named_processor xc_processors[] = {
+#if XXASM_ENABLE_IA64
+    {"ia64", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
+    {"ia64-sdm23", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
+    {"itanium", CDISASM_CPU_GROUP_IA64 | 1u, 64, 0, 0, 0, "Intel Itanium"},
+    {"itanium2", CDISASM_CPU_GROUP_IA64 | 2u, 64, 0, 0, 0, "Intel Itanium 2"},
+    {"itanium9300", CDISASM_CPU_GROUP_IA64 | 3u, 64, 0, 0, 0, "Intel Itanium 9300"},
+    {"itanium9500", CDISASM_CPU_GROUP_IA64 | 4u, 64, 0, 0, 0, "Intel Itanium 9500"},
+#endif
 #if XXASM_ENABLE_M680X
     {"6800", CDISASM_CPU_GROUP_M680X | 0u, 16, 0, 0, 1, "Motorola MC6800"},
     {"6801", CDISASM_CPU_GROUP_M680X | 1u, 16, 0, 0, 1, "Motorola MC6801"},
@@ -1169,6 +1202,7 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
                        (endian < 0 ? named->big != 0 : endian != 0)) ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X;
+    ctx->ia64_previous_stop = true;
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->m68k_features_remove = 0;
@@ -1260,6 +1294,7 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->ppc_vle =
             ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
+        ctx->ia64_previous_stop = true;
         ctx->mips_last_flags = 0;
         ctx->mips_family_add = ctx->mips_family_remove = 0;
     }
@@ -1828,6 +1863,17 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     return xc_error(ctx, "processor backend is disabled");
 }
 
+void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    xc_symbol *symbol;
+    if (index == SIZE_MAX) return;
+    symbol = &program->symbols[index];
+    if (!symbol->known || symbol->value != value) program->changed = true;
+    symbol->value = value;
+    symbol->known = true;
+}
+
 static int xc_pass(xc_context *ctx, xc_program *program)
 {
     size_t index;
@@ -1843,6 +1889,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->variant = program->options.variant;
     ctx->big_endian = (program->options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx->ppc_vle = (program->options.flags & XXASM_FLAG_PPC_VLE) != 0;
+    ctx->ia64_previous_stop = true;
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->mips_noat = false;
@@ -1872,6 +1919,17 @@ static int xc_pass(xc_context *ctx, xc_program *program)
             if (known != symbol->known || (known && value != symbol->value)) program->changed = true;
             symbol->value = value;
             symbol->known = known;
+        }
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64 && !line->equ && xc_ia64_is_code(line->body)) {
+            size_t used = 0, j;
+            if (!xc_ia64_run(ctx, line, program->count - index, &used)) return 0;
+            for (j = 0; j < used; ++j) {
+                size_t emitted = j ? 0 : program->offset - begin;
+                if (line[j].size != emitted) program->changed = true;
+                line[j].size = emitted;
+            }
+            index += used - 1;
+            continue;
         }
         if (!line->equ && *line->body) {
             copy = xc_copy_n(line->body, strlen(line->body));
@@ -2165,3 +2223,5 @@ int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
     }
     return xc_eval(ctx, text, value);
 }
+
+int xxasm_has_ia64(void) { return XXASM_ENABLE_IA64; }

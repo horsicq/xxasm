@@ -4,6 +4,12 @@
 
 Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0.
 
+- Add IA-64 assembly over all 2,812 public cdisasm recipes and 483 aliases:
+  explicit bundles, deterministic automatic packing, predicates, completers,
+  MLX long forms, labels, exact selectors and typed verification of every slot.
+  `XXASM_ENABLE_IA64` defaults ON; six names expose five profiles. Written stops
+  are preserved; dependency scheduling is not performed. Native availability
+  follows the current metadata, whose full audit remains open. See docs/ia64.md.
 - Add optional `vb5pcode` and `vb6pcode` raw-procedure assembly through public
   xxbyte recipes and typed decode-back, including full variable-length lists,
   procedure-relative labels, opcode selectors and exact float/UI1 bit syntax.
@@ -11,8 +17,12 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   published builds do not require the unpublished xxbyte project.
 - The VB catalog has 2,296 exact mode/slot round trips and 1,607 canonical
   name/mode cases. These are shared-decoder checks: the independent operand
-  audit, VB5 event metadata validation and real-procedure evidence remain open.
-  See docs/vbpcode.md. IA-64 assembly is not implemented in this version.
+  audit and real-procedure evidence remain open. VB5/VB6 intrinsic event
+  tables now have separate runtime-backed provenance and reproducible generation.
+  Fix decimal double rounding with exact integer midpoint comparisons; add
+  rational-oracle boundary tests and allocator failure injection.
+  Independent operand review now covers 368 handlers / 728 mappings;
+  1,151 handlers / 1,568 mappings remain pending. See docs/vbpcode.md.
 - Add 29 retro profiles across MOS65XX, Intel/Z80/SM83/eZ80 and M680X,
   with 6,900 public forms and 21,855 profile/form/state tuples. Preserve
   existing CPU/form identities and previously supported profile decoding.

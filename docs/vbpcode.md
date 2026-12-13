@@ -42,3 +42,13 @@ Decimal floats use exact integer midpoint comparisons to round to nearest, ties
 to even, independently of locale and host long-double precision. Raw bit syntax
 remains the way to preserve NaN payloads. Decimal exponents beyond +/-5000 are
 rejected; finite overflow is rejected and underflow rounds to signed zero.
+
+Current coverage is 2,296 exact mode/slot round trips, 2,296 patterned-operand
+cases and 1,607 canonical name/mode cases. All 20 variable slots per mode
+(17 names, seven recipes) are represented. Independent runtime review is complete
+for 368 handlers / 728 mappings; 1,151 handlers / 1,568 mappings remain
+pending. This includes five completed operand-review batches and 1,808 owned
+exact assembler boundary cases independent of decoder-formatted expectations.
+The remaining helper, conditional, stream-rewrite and indirect-jump paths
+still require review; catalog consistency does not supply that evidence. VB5/VB6 have
+464/481 intrinsic event slots and 595/630 named ordinal exports respectively.

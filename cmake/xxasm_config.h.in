@@ -68,6 +68,13 @@
 # define XXASM_ENABLE_M680X @XXASM_CONFIG_ENABLE_M680X@
 #endif
 
+#if defined(XXASM_ENABLE_IA64) && XXASM_ENABLE_IA64 != @XXASM_CONFIG_ENABLE_IA64@
+# error "XXASM_ENABLE_IA64 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_IA64
+# define XXASM_ENABLE_IA64 @XXASM_CONFIG_ENABLE_IA64@
+#endif
+
 /* Library version (CMake project version); xxasm_version_string() returns it. */
 #define XXASM_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
 #define XXASM_VERSION_MINOR @PROJECT_VERSION_MINOR@

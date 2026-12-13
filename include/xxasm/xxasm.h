@@ -117,6 +117,7 @@ XXASM_API int xxasm_has_spu(void);
 XXASM_API int xxasm_has_mos65xx(void);
 XXASM_API int xxasm_has_z80(void);
 XXASM_API int xxasm_has_m680x(void);
+XXASM_API int xxasm_has_ia64(void);
 /* Returns the installed library's build setting, independently of caller flags. */
 XXASM_API int xxasm_has_extra_opcodes(void);
 

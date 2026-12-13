@@ -6,6 +6,14 @@
 #include <xxfclib/memory/xx_memory.h>
 #include <stdbool.h>
 
+typedef struct xc_line {
+    char *body;
+    size_t number;
+    size_t symbol; /* SIZE_MAX unless this line defines a symbol. */
+    bool equ;
+    size_t size;
+} xc_line;
+
 typedef struct xc_context xc_context;
 typedef int (*xc_expression_fn)(xc_context *, const char *, uint64_t *);
 struct xc_context {
@@ -26,6 +34,8 @@ struct xc_context {
     uint32_t variant;            /* MIPS instruction encoding. */
     bool big_endian;             /* MIPS/PPC byte order for instructions and data. */
     uint32_t mips_last_flags;    /* Flags of the previous MIPS instruction (delay slots). */
+    bool ia64_previous_stop;
+    bool ia64_layout_probe;
     size_t previous_size;        /* Bytes this source line produced in the previous pass. */
     void *mips_cache;            /* Per-assembly MIPS form probe cache (xc_mips_release). */
     uint64_t mips_family_add;    /* `family` directive: cdisasm family IDs (bit id-1). */
@@ -70,6 +80,11 @@ typedef struct xc_instruction {
 #define XC_IS_VB(ctx) ((ctx)->processor == XXASM_PROCESSOR_VB5PCODE || (ctx)->processor == XXASM_PROCESSOR_VB6PCODE)
 int xc_encode_vbpcode(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
 int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value);
+int xc_ia64_processor_valid(xc_context *ctx);
+int xc_ia64_is_code(const char *text);
+int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used);
+int xc_append(xc_context *ctx, const void *bytes, size_t size);
+void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value);
 int xc_error(xc_context *ctx, const char *format, ...);
 int xc_eval(xc_context *ctx, const char *text, uint64_t *value);
 int xc_emit(xc_context *ctx, uint64_t value, unsigned size);

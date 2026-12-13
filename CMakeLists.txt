@@ -61,7 +61,8 @@ if(XXASM_USE_EXTRA_OPCODES)
 else()
     set(XXASM_CONFIG_EXTRA_OPCODES 0)
 endif()
-set(_xxasm_architectures X86 ARM MIPS M68K PPC SPU MOS65XX Z80 M680X)
+option(XXASM_ENABLE_IA64 "Build the IA-64 bundle assembler backend" ON)
+set(_xxasm_architectures X86 ARM MIPS M68K PPC SPU MOS65XX Z80 M680X IA64)
 foreach(_xxasm_arch IN LISTS _xxasm_architectures)
     if(XXASM_ENABLE_${_xxasm_arch})
         set(XXASM_CONFIG_ENABLE_${_xxasm_arch} 1)
@@ -95,6 +96,7 @@ add_library(xxasm
     "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h"
     src/xxasm_internal.h
     src/xxasm.c
+    src/xxasm_ia64.c
     src/xxasm_vbpcode.c
     src/xxasm_mips.c
     src/xxasm_m68k.c
@@ -197,6 +199,12 @@ if(XXASM_BUILD_TESTS)
         message(FATAL_ERROR "XXASM_BUILD_TESTS is ON but tests/ is absent from this checkout")
     endif()
     enable_testing()
+    if(XXASM_ENABLE_IA64)
+        add_executable(xxasm_ia64_tests tests/test_ia64.c)
+        target_link_libraries(xxasm_ia64_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ia64_tests COMMAND xxasm_ia64_tests)
+        set_tests_properties(xxasm_ia64_tests PROPERTIES LABELS ia64)
+    endif()
     if(XXASM_CONFIG_USE_VBPCODE)
         add_executable(xxasm_vbpcode_tests tests/test_vbpcode.c)
         target_link_libraries(xxasm_vbpcode_tests PRIVATE xxasm::xxasm xxbyte::xxbyte)
@@ -425,7 +433,7 @@ endif()
 if(XXASM_INSTALL)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md CHANGELOG.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
-    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md docs/vbpcode.md
+    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md docs/vbpcode.md docs/ia64.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs")
     install(FILES src/xxasm_x86_extra_manifest.json
         src/xxasm_arm_extra_sysregs.json tools/arm_extra_coverage.json
@@ -478,4 +486,15 @@ if(XXASM_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/xxasmConfigVersion.cmake"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+endif()
+
+if(XXASM_BUILD_TESTS AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME xxasm_ia64_package COMMAND "${CMAKE_COMMAND}"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DCDISASM_SOURCE_DIR=${XXASM_CDISASM_SOURCE_DIR}"
+        "-DXXFCLIB_SOURCE_DIR=${XXASM_XXFCLIB_SOURCE_DIR}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ia64-package"
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_ia64_package.cmake")
+    set_tests_properties(xxasm_ia64_package PROPERTIES LABELS "ia64;package" TIMEOUT 1200 RUN_SERIAL TRUE)
 endif()

@@ -19,6 +19,7 @@ static void usage(void)
          "  --hex                  Print hexadecimal bytes to stdout\n"
          "  --version              Print version\n"
          "Source directives can override processor, origin and encoding.");
+    if (xxasm_has_ia64()) puts("IA-64: explicit bundles or automatic packing; write ;; for stops.");
 }
 
 static int processor(const char *name, xxasm_options *options)

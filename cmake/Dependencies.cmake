@@ -214,3 +214,34 @@ if(XXASM_ENABLE_M680X)
     endif()
     unset(_xxasm_mos_imported)
 endif()
+
+# IA64 needs checked semantic recipes, aliases, operands and placement, not
+# merely the architecture header. Imported dependencies are link checked.
+if(XXASM_ENABLE_IA64)
+    if(NOT TARGET cdisasm::cdisasm_ia64)
+        message(FATAL_ERROR "XXASM_ENABLE_IA64 requires cdisasm::cdisasm_ia64 and its checked recipe API")
+    endif()
+    get_target_property(_xxasm_ia64_imported cdisasm::cdisasm IMPORTED)
+    if(_xxasm_ia64_imported)
+        include(CheckCSourceCompiles)
+        set(_xxasm_ia64_required "${CMAKE_REQUIRED_LIBRARIES}")
+        set(CMAKE_REQUIRED_LIBRARIES cdisasm::cdisasm)
+        unset(XXASM_CDISASM_HAS_IA64_API CACHE)
+        check_c_source_compiles("#include <cdisasm/cdisasm_ia64.h>
+            #if !USE_ARCH_IA64
+            #error IA64 disabled
+            #endif
+            int main(void) {
+                uint64_t v[6]={0},w=0,l=0;
+                return !cdisasm_ia64_forms() + !cdisasm_ia64_aliases()
+                    + !cdisasm_ia64_symbols()
+                    + cdisasm_ia64_form_encode(1,v,1,0,&w,&l)
+                    + cdisasm_ia64_check_operands(1,v,1,0)
+                    + cdisasm_ia64_check_placement(1,0,0,1,0);
+            }" XXASM_CDISASM_HAS_IA64_API)
+        set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_ia64_required}")
+        if(NOT XXASM_CDISASM_HAS_IA64_API)
+            message(FATAL_ERROR "cdisasm lacks the checked IA64 recipe API required by xxasm")
+        endif()
+    endif()
+endif()

@@ -83,5 +83,14 @@ for syntax, exact round trips, dependency behavior and current audit limits.
 
 ### IA-64 status
 
-IA-64 assembly is not implemented in 0.9.0. The dependency cdisasm has an
-experimental partial IA-64 decoder; this does not add an xxasm processor.
+IA-64 assembly supports explicit bundles and automatic order-preserving packing,
+all public cdisasm recipes, aliases, predicates, completers and MLX long forms.
+Select `ia64`, `ia64-sdm23`, `itanium`, `itanium2`, `itanium9300` or `itanium9500`.
+Stops must be written as `;;`; dependency scheduling is not performed.
+See [IA-64 assembly](docs/ia64.md) for syntax and profile limitations.
+
+VB decimal parsing uses exact midpoint comparisons with ties-to-even rounding.
+VB5/VB6 intrinsic event tables are independently validated; the complete operand
+review covers 368 handlers / 728 mode/slot mappings, with 1,568 mappings
+(1,151 distinct handlers) still pending.
+No compiler-produced real-procedure or runtime execution coverage is claimed.
