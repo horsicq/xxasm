@@ -270,6 +270,7 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         for (j = 0; j < inputs; ++j)
             if (!ia_value(&trial, parts[j], alias ? alias->input_kind[j] : f->operand[j].kind, name, &input[j])) break;
         if (j != inputs) continue;
+        if (alias && !trial.unresolved && !cdisasm_ia64_alias_expand(alias->id, input, inputs, (uint8_t)qp, &w, &l)) continue;
         if (alias) {
             for (j = 0; j < f->operand_count; ++j) {
                 const cdisasm_ia64_alias_operand *a = &alias->operand[j];
@@ -290,6 +291,7 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         if (!trial.unresolved &&
             (cdisasm_ia64_check_operands(f->id, values, f->operand_count, (uint8_t)qp) & (CDISASM_IA64_OPERAND_BAD_VALUE | CDISASM_IA64_OPERAND_BAD_RELATION)))
             continue;
+        if (!trial.unresolved && !(cdisasm_ia64_native_profiles(f->id, values, f->operand_count) & (1u << (ctx->processor & 0xffffu)))) continue;
         if ((retained & ~cdisasm_ia64_form_ignored_mask(f, 0)) || (extension & ~cdisasm_ia64_form_ignored_mask(f, 1))) continue;
         out->form = f;
         out->qp = (uint8_t)qp;

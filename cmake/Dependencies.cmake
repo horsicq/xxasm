@@ -237,6 +237,7 @@ if(XXASM_ENABLE_IA64)
                     + !cdisasm_ia64_symbols()
                     + cdisasm_ia64_form_encode(1,v,1,0,&w,&l)
                     + cdisasm_ia64_check_operands(1,v,1,0)
+                    + cdisasm_ia64_native_profiles(1,v,1)
                     + cdisasm_ia64_check_placement(1,0,0,1,0);
             }" XXASM_CDISASM_HAS_IA64_API)
         set(CMAKE_REQUIRED_LIBRARIES "${_xxasm_ia64_required}")

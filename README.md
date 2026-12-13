@@ -91,6 +91,6 @@ See [IA-64 assembly](docs/ia64.md) for syntax and profile limitations.
 
 VB decimal parsing uses exact midpoint comparisons with ties-to-even rounding.
 VB5/VB6 intrinsic event tables are independently validated; the complete operand
-review covers 368 handlers / 728 mode/slot mappings, with 1,568 mappings
-(1,151 distinct handlers) still pending.
+review covers 422 handlers / 802 mode/slot mappings, with 1,494 mappings
+(1,097 distinct handlers) still pending.
 No compiler-produced real-procedure or runtime execution coverage is claimed.

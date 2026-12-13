@@ -4,7 +4,11 @@
 
 Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0.
 
-- Add IA-64 assembly over all 2,812 public cdisasm recipes and 483 aliases:
+- Enforce Q1's shared IA-64 AR/CR/unit/base-update restrictions and operand-sensitive
+  IIB0/1 availability, including checked nop.i/break.i MLX aliases.
+- Consume the corrected signed ParmAry1St element-index recipe in both VB modes;
+  xxbyte also hardens import/pointer checks and complete UTF16 member rendering.
+- Add IA-64 assembly over all 2,812 public cdisasm recipes and 485 aliases:
   explicit bundles, deterministic automatic packing, predicates, completers,
   MLX long forms, labels, exact selectors and typed verification of every slot.
   `XXASM_ENABLE_IA64` defaults ON; six names expose five profiles. Written stops
@@ -21,8 +25,8 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   tables now have separate runtime-backed provenance and reproducible generation.
   Fix decimal double rounding with exact integer midpoint comparisons; add
   rational-oracle boundary tests and allocator failure injection.
-  Independent operand review now covers 368 handlers / 728 mappings;
-  1,151 handlers / 1,568 mappings remain pending. See docs/vbpcode.md.
+  Independent operand review now covers 422 handlers / 802 mappings;
+  1,097 handlers / 1,494 mappings remain pending. See docs/vbpcode.md.
 - Add 29 retro profiles across MOS65XX, Intel/Z80/SM83/eZ80 and M680X,
   with 6,900 public forms and 21,855 profile/form/state tuples. Preserve
   existing CPU/form identities and previously supported profile decoding.

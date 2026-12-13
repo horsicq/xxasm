@@ -46,9 +46,14 @@ rejected; finite overflow is rejected and underflow rounds to signed zero.
 Current coverage is 2,296 exact mode/slot round trips, 2,296 patterned-operand
 cases and 1,607 canonical name/mode cases. All 20 variable slots per mode
 (17 names, seven recipes) are represented. Independent runtime review is complete
-for 368 handlers / 728 mappings; 1,151 handlers / 1,568 mappings remain
-pending. This includes five completed operand-review batches and 1,808 owned
-exact assembler boundary cases independent of decoder-formatted expectations.
-The remaining helper, conditional, stream-rewrite and indirect-jump paths
-still require review; catalog consistency does not supply that evidence. VB5/VB6 have
+for 422 handlers / 802 mappings; 1,097 handlers / 1,494 mappings remain
+pending: 846 call/helper, 603 conditional and 45 stream-rewrite mappings.
+Owned reviewed fixtures supply 2,104 assembler invocations across 526 mappings;
+repeated no-operand cases are not distinct boundary inputs. ParmAry1St.opFC8F's
+second operand is a signed 16-bit element index: for example,
+`ParmAry1St.opFC8F arg_0, -1` encodes `FC 8F 00 00 FF FF` in both modes.
+Negative encoded indices do not assert valid runtime array bounds. The encoder
+consumes xxbyte's corrected public recipe. Full runtime acceptance still fails;
+shared-decoder agreement and residual control-flow graphs do not complete the
+pending helper, exceptional-return, cursor or variable-list contracts. VB5/VB6 have
 464/481 intrinsic event slots and 595/630 named ordinal exports respectively.
