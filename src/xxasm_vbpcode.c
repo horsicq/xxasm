@@ -84,40 +84,85 @@ static int currency(const char *s, uint64_t *v)
     *v = neg ? 0 - n : n;
     return 1;
 }
-/* Locale-independent decimal grammar. Exact IEEE bit literals are preferred
- * for binary reproducibility; finite decimal conversion uses C arithmetic. */
+/* Compare a positive decimal literal with the exact midpoint above the
+ * finite IEEE encoding lower. A midpoint is (2*significand+1)*2^(exponent-1).
+ * Integer decimal digits avoid host precision, locale and double rounding.
+ * Binary64's smallest midpoint needs 1075 powers of five (< 800 digits). */
+static int decimal_midpoint(const char *text, int decimal_exp, unsigned width, uint64_t lower)
+{
+    uint8_t digits[1200];
+    unsigned fraction = width == 4 ? 23u : 52u;
+    unsigned bias = width == 4 ? 127u : 1023u;
+    uint64_t mask = (UINT64_C(1) << fraction) - 1;
+    unsigned encoded_exp = (unsigned)(lower >> fraction);
+    uint64_t significand = lower & mask;
+    int exponent = (encoded_exp ? (int)encoded_exp - (int)bias : 1 - (int)bias) - (int)fraction - 1;
+    size_t count = 0, i;
+    int64_t integer_digits = 0, leading = 0, order;
+    int dot = 0, seen = 0;
+    const char *first = NULL, *q;
+    if (encoded_exp) significand |= UINT64_C(1) << fraction;
+    significand = 2 * significand + 1;
+    do { digits[count++] = (uint8_t)(significand % 10); significand /= 10; } while (significand);
+    {
+        unsigned power = (unsigned)(exponent < 0 ? -exponent : exponent);
+        unsigned multiplier = exponent < 0 ? 5u : 2u;
+        while (power--) {
+            unsigned carry = 0;
+            for (i = 0; i < count; ++i) {
+                unsigned n = digits[i] * multiplier + carry;
+                digits[i] = (uint8_t)(n % 10); carry = n / 10;
+            }
+            while (carry) { digits[count++] = (uint8_t)(carry % 10); carry /= 10; }
+        }
+    }
+    for (q = text; *q && *q != 'e' && *q != 'E'; ++q) {
+        if (*q == '.') { dot = 1; continue; }
+        if (!dot) ++integer_digits;
+        if (!seen && *q == '0') ++leading;
+        else if (!seen) { first = q; seen = 1; }
+    }
+    if (!first) return -1; /* zero is below every positive midpoint */
+    order = integer_digits - leading + decimal_exp;
+    {
+        int64_t midpoint_order = (int64_t)count + (exponent < 0 ? exponent : 0);
+        if (order != midpoint_order) return order < midpoint_order ? -1 : 1;
+    }
+    q = first;
+    for (i = 0; i < count || (*q && *q != 'e' && *q != 'E'); ++i) {
+        unsigned a, b = i < count ? digits[count - i - 1] : 0;
+        if (*q == '.') ++q;
+        a = *q && *q != 'e' && *q != 'E' ? (unsigned)(*q++ - '0') : 0;
+        if (a != b) return a < b ? -1 : 1;
+    }
+    return 0;
+}
+
+/* Locale-independent decimal grammar and IEEE round-to-nearest/ties-to-even.
+ * Host arithmetic supplies an estimate only; exact integer midpoint comparisons
+ * decide the result. A bounded binary search handles a poor/overflowed estimate. */
 static int floating(const char *s, unsigned width, uint64_t *v)
 {
+    const char *decimal;
     long double x = 0, scale = 1;
-    int neg = 0, digits = 0, exp = 0, esign = 1;
-    double d;
-    float f;
-    if (*s == '-' || *s == '+') {
-        neg = *s == '-';
-        ++s;
-    }
-    if (xc_equal(s, "inf")) x = INFINITY;
-    else if (xc_equal(s, "nan")) x = NAN;
-    else {
-        while (isdigit((unsigned char)*s)) {
-            x = x * 10 + (*s++ - '0');
-            ++digits;
-        }
+    int neg = 0, digits = 0, exp = 0, esign = 1, decimal_exp;
+    uint64_t bits, maximum = width == 4 ? UINT64_C(0x7F7FFFFF) : UINT64_C(0x7FEFFFFFFFFFFFFF);
+    unsigned step;
+    if (*s == '-' || *s == '+') { neg = *s == '-'; ++s; }
+    decimal = s;
+    if (xc_equal(s, "inf") || xc_equal(s, "nan")) {
+        bits = maximum + 1;
+        if (xc_equal(s, "nan")) bits |= width == 4 ? UINT64_C(0x400000) : UINT64_C(0x8000000000000);
+    } else {
+        while (isdigit((unsigned char)*s)) { x = x * 10 + (*s++ - '0'); digits = 1; }
         if (*s == '.') {
             ++s;
-            while (isdigit((unsigned char)*s)) {
-                scale /= 10;
-                x += (*s++ - '0') * scale;
-                ++digits;
-            }
+            while (isdigit((unsigned char)*s)) { scale /= 10; x += (*s++ - '0') * scale; digits = 1; }
         }
         if (!digits) return 0;
         if (*s == 'e' || *s == 'E') {
             ++s;
-            if (*s == '-' || *s == '+') {
-                esign = *s == '-' ? -1 : 1;
-                ++s;
-            }
+            if (*s == '-' || *s == '+') { esign = *s == '-' ? -1 : 1; ++s; }
             if (!isdigit((unsigned char)*s)) return 0;
             while (isdigit((unsigned char)*s)) {
                 if (exp > 5000) return 0;
@@ -125,21 +170,44 @@ static int floating(const char *s, unsigned width, uint64_t *v)
             }
         }
         if (*s || exp > 5000) return 0;
+        decimal_exp = esign * exp;
         while (exp--) x = esign > 0 ? x * 10 : x / 10;
-        if (!isfinite(x)) return 0;
+        if (width == 4) {
+            float f;
+            uint32_t b;
+            if (!isfinite(x) || x > 0x1.fffffep127L) bits = maximum;
+            else { f = (float)x; memcpy(&b, &f, 4); bits = b; }
+        } else {
+            double d;
+            if (!isfinite(x) || x > 0x1.fffffffffffffp1023L) bits = maximum;
+            else { d = (double)x; memcpy(&bits, &d, 8); }
+        }
+        for (step = 0; step < 3; ++step) {
+            int comparison;
+            if (bits) {
+                comparison = decimal_midpoint(decimal, decimal_exp, width, bits - 1);
+                if (comparison < 0 || (comparison == 0 && (bits & 1))) { --bits; continue; }
+            }
+            comparison = decimal_midpoint(decimal, decimal_exp, width, bits);
+            if (comparison > 0 || (comparison == 0 && (bits & 1))) {
+                if (bits == maximum) return 0;
+                ++bits; continue;
+            }
+            break;
+        }
+        if (step == 3) {
+            uint64_t low = 0, high = maximum + 1;
+            while (low < high) {
+                uint64_t mid = low + (high - low) / 2;
+                int comparison = decimal_midpoint(decimal, decimal_exp, width, mid);
+                if (comparison > 0 || (comparison == 0 && (mid & 1))) low = mid + 1;
+                else high = mid;
+            }
+            if (low > maximum) return 0;
+            bits = low;
+        }
     }
-    if (neg) x = -x;
-    if (width == 4) {
-        uint32_t b;
-        f = (float)x;
-        if (isfinite(x) && !isfinite(f)) return 0;
-        memcpy(&b, &f, 4);
-        *v = b;
-    } else {
-        d = (double)x;
-        if (isfinite(x) && !isfinite(d)) return 0;
-        memcpy(v, &d, 8);
-    }
+    *v = bits | (neg ? (width == 4 ? UINT64_C(0x80000000) : UINT64_C(0x8000000000000000)) : 0);
     return 1;
 }
 static int value(xc_context *ctx, char c, char *s, uint64_t *v, int *kind)

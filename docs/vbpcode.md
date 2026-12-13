@@ -33,6 +33,12 @@ sibling discovery. Parent targets and found packages are authoritative.
 Published builds without xxbyte remain supported. Enabled installed builds
 require xxbyte's local CMake package; xxbyte itself is not published.
 
-The runtime handler and VB5 intrinsic event audit is still incomplete. Catalog
+The full runtime operand-handler audit is still incomplete. VB5/VB6 intrinsic
+event tables are independently extracted from the pinned Microsoft DLLs. Catalog
 round trips establish shared-decoder consistency, not independent runtime proof.
 No runtime execution or real compiler-produced procedure coverage is claimed.
+
+Decimal floats use exact integer midpoint comparisons to round to nearest, ties
+to even, independently of locale and host long-double precision. Raw bit syntax
+remains the way to preserve NaN payloads. Decimal exponents beyond +/-5000 are
+rejected; finite overflow is rejected and underflow rounds to signed zero.
