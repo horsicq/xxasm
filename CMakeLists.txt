@@ -74,22 +74,28 @@ if(BUILD_SHARED_LIBS)
 else()
     set(XXASM_CONFIG_SHARED 0)
 endif()
+if(XXASM_INSTALL)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/xxasm_install_variant.cmake")
+endif()
+include(cmake/Dependencies.cmake)
+include(cmake/VBPcode.cmake)
+
 # Register our install guard before dependency install rules can write files.
 if(XXASM_INSTALL)
     configure_file(cmake/xxasm-variant.txt.in "${CMAKE_CURRENT_BINARY_DIR}/xxasm-variant.txt" @ONLY)
     configure_file(cmake/xxasm_install_variant.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/xxasm_install_variant.cmake" @ONLY)
-    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/xxasm_install_variant.cmake")
 endif()
 configure_file(cmake/xxasm_config.h.in
     "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h" @ONLY)
 
-include(cmake/Dependencies.cmake)
+
 
 add_library(xxasm
     include/xxasm/xxasm.h
     "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h"
     src/xxasm_internal.h
     src/xxasm.c
+    src/xxasm_vbpcode.c
     src/xxasm_mips.c
     src/xxasm_m68k.c
     src/xxasm_ppc.c
@@ -158,6 +164,13 @@ else()
     target_link_libraries(xxasm PUBLIC
         $<INSTALL_INTERFACE:xxfclib::xxfclib>)
 endif()
+if(XXASM_CONFIG_USE_VBPCODE)
+    add_library(xxasm_vbpcode INTERFACE)
+    add_library(xxasm::xxasm_vbpcode ALIAS xxasm_vbpcode)
+    target_link_libraries(xxasm_vbpcode INTERFACE xxasm)
+    list(APPEND _xxasm_component_targets xxasm_vbpcode)
+    target_link_libraries(xxasm PRIVATE xxbyte::xxbyte)
+endif()
 if(MSVC)
     target_compile_options(xxasm PRIVATE /W4 /utf-8)
     target_compile_definitions(xxasm PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -184,6 +197,11 @@ if(XXASM_BUILD_TESTS)
         message(FATAL_ERROR "XXASM_BUILD_TESTS is ON but tests/ is absent from this checkout")
     endif()
     enable_testing()
+    if(XXASM_CONFIG_USE_VBPCODE)
+        add_executable(xxasm_vbpcode_tests tests/test_vbpcode.c)
+        target_link_libraries(xxasm_vbpcode_tests PRIVATE xxasm::xxasm xxbyte::xxbyte)
+        add_test(NAME xxasm_vbpcode_catalog COMMAND xxasm_vbpcode_tests)
+    endif()
     add_executable(xxasm_arch_selection_tests tests/test_arch_selection.c)
     target_link_libraries(xxasm_arch_selection_tests PRIVATE xxasm::xxasm)
     add_test(NAME xxasm_arch_selection_tests COMMAND xxasm_arch_selection_tests)
@@ -399,7 +417,7 @@ endif()
 if(XXASM_INSTALL)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md CHANGELOG.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
-    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md
+    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md docs/vbpcode.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs")
     install(FILES src/xxasm_x86_extra_manifest.json
         src/xxasm_arm_extra_sysregs.json tools/arm_extra_coverage.json
@@ -419,9 +437,10 @@ if(XXASM_INSTALL)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/xxasm/xxasm_config.h"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxasm")
     if(_xxasm_bundled_xxfclib_runtime)
-        install(TARGETS xxasm_xxfclib_runtime EXPORT xxasmTargets
+        install(TARGETS xxasm_xxfclib_runtime EXPORT xxasmRuntimeTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-        foreach(_xxasm_header_dir io memory global rt strings)
+        install(EXPORT xxasmRuntimeTargets NAMESPACE xxasm:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/xxasm")
+        foreach(_xxasm_header_dir buf io memory global rt strings sort)
             install(DIRECTORY
                 "${XXASM_XXFCLIB_SOURCE_DIR}/include/xxfclib/${_xxasm_header_dir}"
                 DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/xxfclib")

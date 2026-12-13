@@ -74,4 +74,11 @@
 #define XXASM_VERSION_PATCH @PROJECT_VERSION_PATCH@
 #define XXASM_VERSION_STRING "@PROJECT_VERSION@"
 
+#if defined(XXASM_USE_VBPCODE) && XXASM_USE_VBPCODE != @XXASM_CONFIG_USE_VBPCODE@
+# error "XXASM_USE_VBPCODE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_VBPCODE
+# define XXASM_USE_VBPCODE @XXASM_CONFIG_USE_VBPCODE@
+#endif
+
 #endif

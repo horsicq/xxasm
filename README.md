@@ -76,3 +76,12 @@ ED aliases, plus 20 distinct eZ80 mode/forms, without awarding mnemonic credit
 or replacing internal catalog checks. The remaining AUG/PCR field limits,
 excluded Z80 cells and unsupported 4510/45GS02/CPU12 extensions are detailed
 in the coverage guide.
+
+Optional Visual Basic 5/6 raw P-code assembly is available as `vb5pcode` and
+`vb6pcode` when compatible xxbyte is present. See [VB P-code](docs/vbpcode.md)
+for syntax, exact round trips, dependency behavior and current audit limits.
+
+### IA-64 status
+
+IA-64 assembly is not implemented in 0.9.0. The dependency cdisasm has an
+experimental partial IA-64 decoder; this does not add an xxasm processor.

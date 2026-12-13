@@ -1,6 +1,8 @@
 # This is an ordinary hosted static library of unmodified upstream sources.
 # It avoids building unrelated file-format readers and compression engines.
 set(_xxasm_xxfc_sources
+    src/buf/xx_buf.c
+    src/buf/xx_buf_text.c
     src/io/xx_io.c
     src/io/xx_io_buffer.c
     src/io/xx_io_file.c

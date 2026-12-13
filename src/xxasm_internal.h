@@ -67,6 +67,9 @@ typedef struct xc_instruction {
     const char *original_text; /* Borrowed source line, intact during encoding. */
 } xc_instruction;
 
+#define XC_IS_VB(ctx) ((ctx)->processor == XXASM_PROCESSOR_VB5PCODE || (ctx)->processor == XXASM_PROCESSOR_VB6PCODE)
+int xc_encode_vbpcode(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value);
 int xc_error(xc_context *ctx, const char *format, ...);
 int xc_eval(xc_context *ctx, const char *text, uint64_t *value);
 int xc_emit(xc_context *ctx, uint64_t value, unsigned size);

@@ -19,9 +19,14 @@
 #define XXASM_API
 #endif
 
+/* Separate bytecode IDs: these are not cdisasm CPU IDs. */
+#define XXASM_PROCESSOR_VB5PCODE UINT32_C(0x80000005)
+#define XXASM_PROCESSOR_VB6PCODE UINT32_C(0x80000006)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+XXASM_API int xxasm_has_vbpcode(void);
 
 typedef enum xxasm_encoding {
     XXASM_ENCODING_SHORTEST = 0,

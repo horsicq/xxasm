@@ -800,6 +800,10 @@ static char *xc_word(char **text)
 
 static int xc_processor_valid(xc_context *ctx)
 {
+#if XXASM_USE_VBPCODE
+    if (XC_IS_VB(ctx)) return ctx->mode == (ctx->processor & 0xFFu) && !ctx->revision && !ctx->variant && !ctx->big_endian
+        ? 1 : xc_error(ctx, "invalid VB P-code mode/options");
+#endif
     if (ctx->z80_intel_syntax && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_Z80)
         return xc_error(ctx, "Intel syntax flags require an 8080 or 8085 processor");
     if (ctx->mos65xx_state && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MOS65XX)
@@ -1118,6 +1122,10 @@ static const xc_named_processor xc_processors[] = {
     {"jz4780", XC_MIPS_ID(60), 32, 0, 0, 0, "Ingenic JZ4780 (MXU)"},
     {"x1000", XC_MIPS_ID(61), 32, 0, 0, 0, "Ingenic X1000"},
     {"m200", XC_MIPS_ID(62), 32, 0, 0, 0, "Ingenic M200"},
+#endif
+#if XXASM_USE_VBPCODE
+    {"vb5pcode", XXASM_PROCESSOR_VB5PCODE, 5, 0, 0, 0, "Visual Basic 5 P-code (raw procedure)"},
+    {"vb6pcode", XXASM_PROCESSOR_VB6PCODE, 6, 0, 0, 0, "Visual Basic 6 P-code (raw procedure)"},
 #endif
     {NULL, 0, 0, 0, 0, 0, NULL}
 };
@@ -1479,6 +1487,7 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         if (program->org_seen || program->offset) return xc_error(ctx, "org must appear once before output");
         if (!xc_eval(ctx, text, &origin)) return 0;
         if (ctx->unresolved) return xc_error(ctx, "org requires a known expression");
+        if (XC_IS_VB(ctx) && origin != 0) return xc_error(ctx, "VB P-code requires origin zero");
         program->origin = origin;
         program->org_seen = true;
         ctx->pc = origin;
@@ -1528,6 +1537,18 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     if (xc_equal(word, "dw")) return xc_data(ctx, text, 2, 0);
     if (xc_equal(word, "dd")) return xc_data(ctx, text, 4, 0);
     if (xc_equal(word, "dq")) return xc_data(ctx, text, 8, 0);
+#if XXASM_USE_VBPCODE
+    if (XC_IS_VB(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (program->origin != 0) return xc_error(ctx, "VB P-code requires origin zero");
+        if (!xc_encode_vbpcode(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
     /* MIPS Release 6 ALIGN rd, rs, rt, bp is an instruction, not the directive. */
     if (xc_equal(word, "align") && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS && xc_trim(text)[0] == '$') {
         int count = xc_split(text, instruction.operands, 8);
@@ -1926,6 +1947,7 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     if (!source || !result) return xc_error(&ctx, "source and result are required");
     if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
     if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
+    if (XC_IS_VB(&ctx) && program.options.origin != 0) return xc_error(&ctx, "VB P-code requires origin zero");
     if (!xc_processor_valid(&ctx) || !xc_parse(&ctx, &program, source)) goto done;
     for (pass = 0; pass < XC_PASS_LIMIT; ++pass) {
         if (!xc_pass(&ctx, &program)) goto done;
@@ -2121,4 +2143,25 @@ const char *xxasm_processor_name(size_t index, const char **description)
     if (index >= sizeof(xc_processors) / sizeof(xc_processors[0]) || !xc_processors[index].name) return NULL;
     if (description) *description = xc_processors[index].description;
     return xc_processors[index].name;
+}
+
+int xxasm_has_vbpcode(void) { return XXASM_USE_VBPCODE; }
+int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    size_t i;
+    for (i = 0; i < program->symbol_count; ++i)
+        if (!strcmp(program->symbols[i].name, text)) return xc_eval(ctx, text, value);
+    if (strlen(text) > 4 && tolower((unsigned char)text[0]) == 'l' &&
+        tolower((unsigned char)text[1]) == 'o' && tolower((unsigned char)text[2]) == 'c' && text[3] == '_') {
+        const char *p = text + 4;
+        uint64_t n = 0;
+        for (; *p; ++p) {
+            unsigned digit = isdigit((unsigned char)*p) ? (unsigned)(*p - '0') : (unsigned)(tolower((unsigned char)*p) - 'a' + 10);
+            if (digit > 15 || n > (UINT16_MAX - digit) / 16u) return xc_error(ctx, "invalid VB numeric target");
+            n = n * 16u + digit;
+        }
+        *value = n; return 1;
+    }
+    return xc_eval(ctx, text, value);
 }
