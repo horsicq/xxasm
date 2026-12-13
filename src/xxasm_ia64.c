@@ -1,0 +1,574 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com>
+ * Bundle layout: Intel SDM Rev 2.3 Vol.1 section 3.3, Vol.3 Table 4-2.
+ * Encodings, aliases and operand constraints come exclusively from the public
+ * cdisasm recipe API. No external assembler tables are used here. */
+#include "xxasm_internal.h"
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if XXASM_ENABLE_IA64
+#include <cdisasm/cdisasm_ia64.h>
+#if !USE_ARCH_IA64
+#error IA64 encoder requires the cdisasm IA64 public recipe API
+#endif
+#define IA_WINDOW 6
+#define IA_TEXT 1024
+
+typedef struct ia_encoding {
+    const cdisasm_ia64_form *form;
+    uint64_t word, extension, values[6];
+    uint8_t qp;
+} ia_encoding;
+typedef struct ia_item {
+    xc_line *line;
+    size_t end;
+    unsigned stop;
+    ia_encoding unit[6];
+} ia_item;
+typedef struct ia_choice {
+    unsigned template_value, count, padding, slot[3], item[3];
+} ia_choice;
+
+int xc_ia64_processor_valid(xc_context *ctx)
+{
+    if ((ctx->mode && ctx->mode != 64) || (ctx->processor & 0xffffu) >= 5 || ctx->big_endian || ctx->revision || ctx->variant)
+        return xc_error(ctx, "IA-64 requires a known profile, mode 64 and little-endian instruction bytes");
+    return 1;
+}
+static int ia_prefix(const char *s, const char *prefix)
+{
+    while (*prefix)
+        if (tolower((unsigned char)*s++) != *prefix++) return 0;
+    return 1;
+}
+int xc_ia64_is_code(const char *s)
+{
+    static const char *directives[] = {"processor", "cpu",   "org",    "encoding", "align", "db",      "dw",     "dd",    "dq",    ".byte",    ".word",
+                                       ".long",     ".quad", ".align", ".p2align", ".text", ".global", ".globl", ".type", ".size", ".section", NULL};
+    unsigned i;
+    if (!*s) return 0;
+    for (i = 0; directives[i]; ++i) {
+        size_t n = strlen(directives[i]);
+        if (ia_prefix(s, directives[i]) && (!s[n] || isspace((unsigned char)s[n]))) return 0;
+    }
+    return 1;
+}
+/* Named register facts: SDM Rev2.3 Vol.1 Table3-3 p1:28 and Vol.2
+ * Table3-3 pp2:29-30.
+ * Numeric arN/crN spelling remains available for implementation-defined names. */
+static int ia_register(const char *text, const char *prefix, uint64_t *value)
+{
+    char *end;
+    unsigned long n;
+    size_t length = strlen(prefix);
+    if (!ia_prefix(text, prefix) || !isdigit((unsigned char)text[length])) return 0;
+    n = strtoul(text + length, &end, 10);
+    if (*end || n > 127) return 0;
+    *value = n;
+    return 1;
+}
+static int ia_named_register(const char *text, unsigned kind, uint64_t *v)
+{
+    static const struct {
+        const char *name;
+        unsigned value;
+    } ar[] = {{"rsc", 16}, {"bsp", 17}, {"bspstore", 18}, {"rnat", 19}, {"fcr", 21}, {"eflag", 24}, {"csd", 25}, {"ssd", 26}, {"cflg", 27}, {"fsr", 28}, {"fir", 29},
+              {"fdr", 30}, {"ccv", 32}, {"unat", 36},     {"fpsr", 40}, {"itc", 44}, {"ruc", 45},   {"pfs", 64}, {"lc", 65},  {"ec", 66},   {NULL, 0}},
+      cr[] = {{"dcr", 0},   {"itm", 1},   {"iva", 2},   {"ito", 4},   {"pta", 8},   {"ipsr", 16}, {"isr", 17},  {"iip", 19},  {"ifa", 20},  {"itir", 21},
+              {"iipa", 22}, {"ifs", 23},  {"iim", 24},  {"iha", 25},  {"iib0", 26}, {"iib1", 27}, {"lid", 64},  {"ivr", 65},  {"tpr", 66},  {"eoi", 67},
+              {"irr0", 68}, {"irr1", 69}, {"irr2", 70}, {"irr3", 71}, {"itv", 72},  {"pmv", 73},  {"cmcv", 74}, {"lrr0", 80}, {"lrr1", 81}, {NULL, 0}};
+    unsigned i;
+    const char *prefix = kind == CDISASM_IA64_OP_AR ? "ar" : "cr";
+    if (ia_register(text, prefix, v)) return 1;
+    if (!ia_prefix(text, prefix) || text[2] != '.') return 0;
+    text += 3;
+    if (kind == CDISASM_IA64_OP_AR) {
+        if (ia_register(text, "k", v) && *v < 8) return 1;
+        for (i = 0; ar[i].name; ++i)
+            if (xc_equal(text, ar[i].name)) {
+                *v = ar[i].value;
+                return 1;
+            }
+    } else
+        for (i = 0; cr[i].name; ++i)
+            if (xc_equal(text, cr[i].name)) {
+                *v = cr[i].value;
+                return 1;
+            }
+    return 0;
+}
+static int ia_value(xc_context *ctx, char *text, unsigned kind, const char *mnemonic, uint64_t *v)
+{
+    static const char *indirect[] = {"rr", "dbr", "ibr", "pkr", "pmc", "pmd", "dtr", "itr", "cpuid", "dahr"};
+    char compact[IA_TEXT];
+    size_t n = 0;
+    const char *p;
+    unsigned i;
+    for (p = text; *p; ++p)
+        if (!isspace((unsigned char)*p)) {
+            if (n + 1 == sizeof(compact)) return 0;
+            compact[n++] = *p;
+        }
+    compact[n] = 0;
+    if (kind >= 1 && kind <= 4) {
+        char prefix[2] = {"rfpb"[kind - 1], 0};
+        if (kind == 1 && xc_equal(compact, "gp")) {
+            *v = 1;
+            return 1;
+        }
+        if (kind == 1 && xc_equal(compact, "sp")) {
+            *v = 12;
+            return 1;
+        }
+        return ia_register(compact, prefix, v);
+    }
+    if (kind == CDISASM_IA64_OP_DAHR) return ia_register(compact, "dahr", v);
+    if (kind == CDISASM_IA64_OP_AR || kind == CDISASM_IA64_OP_CR) return ia_named_register(compact, kind, v);
+    if (kind == CDISASM_IA64_OP_PR_FILE || kind == CDISASM_IA64_OP_PR_ROT || kind == CDISASM_IA64_OP_IP ||
+        (kind >= CDISASM_IA64_OP_PSR && kind <= CDISASM_IA64_OP_PSR_UM)) {
+        const char *name = kind == 9 ? "pr" : kind == 10 ? "pr.rot" : kind == 11 ? "ip" : kind == 16 ? "psr" : kind == 17 ? "psr.l" : "psr.um";
+        *v = 0;
+        return xc_equal(compact, name);
+    }
+    if (kind == CDISASM_IA64_OP_MEMORY || (kind >= 19 && kind <= 28)) {
+        size_t prefix = kind == CDISASM_IA64_OP_MEMORY ? 0 : strlen(indirect[kind - 19]);
+        if (n < prefix + 4 || (prefix && !ia_prefix(compact, indirect[kind - 19])) || compact[prefix] != '[' || compact[n - 1] != ']') return 0;
+        compact[n - 1] = 0;
+        return ia_register(compact + prefix + 1, "r", v);
+    }
+    if (*compact == '@') {
+        char *part = compact;
+        uint64_t result = 0;
+        do {
+            char *next = strchr(part, '|');
+            int found = 0;
+            if (next) *next = 0;
+            for (i = 0; i < cdisasm_ia64_symbol_count(); ++i) {
+                const cdisasm_ia64_symbol *s = &cdisasm_ia64_symbols()[i];
+                size_t len = strlen(s->scope);
+                if (s->kind == kind && ia_prefix(mnemonic, s->scope) && (!mnemonic[len] || mnemonic[len] == '.') && xc_equal(part, s->name)) {
+                    result |= s->value;
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found || (next && !ia_prefix(mnemonic, "fclass"))) return 0;
+            part = next ? next + 1 : NULL;
+        } while (part);
+        *v = result;
+        return 1;
+    }
+    if (kind == CDISASM_IA64_OP_MUX_TYPE) return 0;
+    /* Register tokens must not masquerade as unresolved immediate symbols on
+     * early passes: that would invent A-unit candidates for I/M-only moves.
+     * TARGET/TAG positions still resolve labels even when their names coincide
+     * with registers, since those positions explicitly request addresses. */
+    if (kind == CDISASM_IA64_OP_IMMEDIATE || kind == CDISASM_IA64_OP_ALLOC_OUT) {
+        uint64_t reg;
+        if (ia_register(compact, "r", &reg) || ia_register(compact, "f", &reg) || ia_register(compact, "p", &reg) || ia_register(compact, "b", &reg) ||
+            ia_register(compact, "ar", &reg) || ia_register(compact, "cr", &reg) || ia_register(compact, "dahr", &reg) || ia_prefix(compact, "ar.") ||
+            ia_prefix(compact, "cr.") || xc_equal(compact, "pr") || xc_equal(compact, "pr.rot") || xc_equal(compact, "ip") || xc_equal(compact, "psr") ||
+            xc_equal(compact, "psr.l") || xc_equal(compact, "psr.um") || xc_equal(compact, "sp") || xc_equal(compact, "gp"))
+            return 0;
+    }
+    if (!xc_eval(ctx, text, v)) return 0;
+    if (kind == CDISASM_IA64_OP_TARGET || kind == CDISASM_IA64_OP_TAG) {
+        if (ctx->ia64_layout_probe) {
+            *v = 0;
+            return 1;
+        }
+        if (ctx->unresolved && !ctx->final) {
+            *v = 0;
+            return 1;
+        }
+        if (kind == CDISASM_IA64_OP_TARGET && (*v & 15u)) return 0;
+        if (kind == CDISASM_IA64_OP_TAG) *v &= ~UINT64_C(15);
+        *v -= ctx->pc;
+    }
+    return 1;
+}
+static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_encoding *out)
+{
+    char copy[IA_TEXT], *name, *text, *parts[6], *equals, *selector;
+    unsigned qp = 0, selected = 0, i, j;
+    unsigned long long retained = 0, extension = 0;
+    int count, destinations = -1;
+    const cdisasm_ia64_form *forms = cdisasm_ia64_forms();
+    if (strlen(source) >= sizeof(copy)) return 0;
+    strcpy(copy, source);
+    text = xc_trim(copy);
+    if (*text == '(') {
+        char *end = strchr(text, ')');
+        uint64_t p;
+        if (!end) return 0;
+        *end = 0;
+        if (!ia_register(xc_trim(text + 1), "p", &p) || p > 63) return 0;
+        qp = (unsigned)p;
+        text = xc_trim(end + 1);
+    }
+    name = text;
+    while (*text && !isspace((unsigned char)*text)) ++text;
+    if (*text) *text++ = 0;
+    text = xc_trim(text);
+    for (char *p = name; *p; ++p) *p = (char)tolower((unsigned char)*p);
+    selector = strstr(name, ".enc");
+    if (selector) {
+        char *end, *next;
+        unsigned long id;
+        if (!isdigit((unsigned char)selector[4])) return 0;
+        errno = 0;
+        id = strtoul(selector + 4, &end, 10);
+        if (errno || !id || id > UINT32_MAX || end[0] != '.' || end[1] != 'w') return 0;
+        selected = (unsigned)id;
+        next = end + 2;
+        if (!isxdigit((unsigned char)*next)) return 0;
+        errno = 0;
+        retained = strtoull(next, &end, 16);
+        if (errno || end[0] != '.' || end[1] != 'l') return 0;
+        next = end + 2;
+        if (!isxdigit((unsigned char)*next)) return 0;
+        errno = 0;
+        extension = strtoull(next, &end, 16);
+        if (errno || *end) return 0;
+        *selector = 0;
+    }
+    equals = strchr(text, '=');
+    if (equals) {
+        destinations = 1;
+        for (char *p = text; p < equals; ++p)
+            if (*p == ',') ++destinations;
+        *equals = ',';
+        if (strchr(equals + 1, '=')) return 0;
+    }
+    count = *text ? xc_split(text, parts, 6) : 0;
+    if (count < 0) return 0;
+    for (i = 0; i < cdisasm_ia64_form_count() + cdisasm_ia64_alias_count(); ++i) {
+        const cdisasm_ia64_alias *alias = NULL;
+        const cdisasm_ia64_form *f;
+        uint64_t input[6] = {0}, values[6] = {0}, w, l;
+        xc_context trial = *ctx;
+        xxasm_error error = {0};
+        unsigned inputs, dests;
+        trial.error = &error;
+        trial.unresolved = false;
+        if (i < cdisasm_ia64_form_count()) {
+            f = &forms[i];
+            inputs = f->operand_count;
+            dests = f->destinations;
+        } else {
+            alias = &cdisasm_ia64_aliases()[i - cdisasm_ia64_form_count()];
+            f = &forms[alias->form_id - 1];
+            inputs = alias->input_count;
+            dests = alias->destinations;
+        }
+        if (selected && (alias || f->id != selected)) continue;
+        if (!(f->units & unit) || !xc_equal(name, alias ? alias->name : f->name) || inputs != (unsigned)count || (destinations >= 0 && (unsigned)destinations != dests) ||
+            (destinations < 0 && dests && inputs > dests) || !(f->native_profile_mask & (1u << (ctx->processor & 0xffffu))))
+            continue;
+        for (j = 0; j < inputs; ++j)
+            if (!ia_value(&trial, parts[j], alias ? alias->input_kind[j] : f->operand[j].kind, name, &input[j])) break;
+        if (j != inputs) continue;
+        if (alias) {
+            for (j = 0; j < f->operand_count; ++j) {
+                const cdisasm_ia64_alias_operand *a = &alias->operand[j];
+                values[j] = (a->input < 0 ? 0 : input[(unsigned)a->input]) * (uint64_t)(int64_t)a->scale + (uint64_t)(int64_t)a->offset;
+            }
+        } else memcpy(values, input, sizeof(values));
+        /* Intel alloc i/l are syntactic partitions of sol; decoder normalizes i=0. */
+        if (!strcmp(f->format, "M34") && f->operand_count == 6) {
+            if (values[2] > 96 || values[3] > 96 || values[2] + values[3] > 96) continue;
+            values[3] += values[2];
+            values[2] = 0;
+        }
+        if (!cdisasm_ia64_form_encode(f->id, values, f->operand_count, (uint8_t)qp, &w, &l)) {
+            if (!trial.unresolved || ctx->final) continue;
+            w = f->match | (f->predicated ? qp : 0);
+            l = f->extension_match;
+        }
+        if (!trial.unresolved &&
+            (cdisasm_ia64_check_operands(f->id, values, f->operand_count, (uint8_t)qp) & (CDISASM_IA64_OPERAND_BAD_VALUE | CDISASM_IA64_OPERAND_BAD_RELATION)))
+            continue;
+        if ((retained & ~cdisasm_ia64_form_ignored_mask(f, 0)) || (extension & ~cdisasm_ia64_form_ignored_mask(f, 1))) continue;
+        out->form = f;
+        out->qp = (uint8_t)qp;
+        out->word = w | retained;
+        out->extension = l | extension;
+        memcpy(out->values, values, sizeof(values));
+        return 1;
+    }
+    return 0;
+}
+static unsigned ia_unit_index(unsigned unit)
+{
+    unsigned i = 0;
+    while (unit > 1) {
+        unit >>= 1;
+        ++i;
+    }
+    return i;
+}
+static void ia_pack(uint8_t *bytes, unsigned bit, unsigned width, uint64_t value)
+{
+    unsigned i;
+    for (i = 0; i < width; ++i)
+        if ((value >> i) & 1u) bytes[(bit + i) / 8] |= (uint8_t)(1u << ((bit + i) % 8));
+}
+/* Enumerate placements preserving order. Stops can cross padding only between
+ * the same user operations. No stop is admitted without a written request. */
+static int ia_candidate(xc_context *ctx, ia_item *items, unsigned n, unsigned t, unsigned pattern, ia_choice *choice)
+{
+    const cdisasm_ia64_template *tp = &cdisasm_ia64_templates()[t];
+    unsigned slot, k = 0, last = 0, have = 0, padding = 0, stop_seen = 0;
+    if (!tp->valid) return 0;
+    memset(choice, 0, sizeof(*choice));
+    choice->template_value = t;
+    for (slot = 0; slot < 3; ++slot) {
+        unsigned unit = tp->unit[slot], end = slot;
+        ia_encoding *enc;
+        if (unit == CDISASM_IA64_UNIT_L) {
+            unit = CDISASM_IA64_UNIT_X;
+            end = 2;
+        }
+        if (pattern & (1u << slot)) {
+            unsigned before_mask = (1u << slot) - 1u;
+            unsigned between = before_mask & ~((1u << (last + 1)) - 1u);
+            if (k >= n) return 0;
+            enc = &items[k].unit[ia_unit_index(unit)];
+            if (!enc->form) return 0;
+            if (have) {
+                unsigned stops = tp->stop_mask & (between | (1u << last));
+                if (!!stops != !!items[k - 1].stop || (stops && (stops & (stops - 1)))) return 0;
+                stop_seen |= stops;
+            } else if (tp->stop_mask & before_mask) return 0;
+            if (!cdisasm_ia64_check_placement(enc->form->id, (uint8_t)t, (uint8_t)slot, (uint8_t)ctx->ia64_previous_stop, enc->qp)) return 0;
+            choice->slot[k] = slot;
+            choice->item[k] = k;
+            ++k;
+            have = 1;
+            last = end;
+        } else ++padding;
+        slot = end;
+    }
+    if (!k) return 0;
+    {
+        unsigned tail = tp->stop_mask & ~((1u << last) - 1u);
+        if (!!tail != !!items[k - 1].stop || (tail && (tail & (tail - 1)))) return 0;
+        stop_seen |= tail;
+    }
+    if (stop_seen != tp->stop_mask) return 0;
+    choice->count = k;
+    choice->padding = padding;
+    return 1;
+}
+static int ia_nop(xc_context *ctx, unsigned unit, ia_encoding *out)
+{
+    char text[16];
+    const char *name = unit == 1 ? "nop.m" : unit == 2 ? "nop.i" : unit == 4 ? "nop.f" : unit == 8 ? "nop.b" : "nop.x";
+    snprintf(text, sizeof(text), "%s 0", name);
+    return ia_encode(ctx, text, unit, out);
+}
+static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choice)
+{
+    uint8_t bytes[16] = {0};
+    ia_encoding expected[3];
+    unsigned slots[3], logical = 0, slot, k = 0;
+    const cdisasm_ia64_template *tp = &cdisasm_ia64_templates()[choice->template_value];
+    cdisasm_ia64_bundle decoded;
+    if (ctx->pc & 15u) return xc_error(ctx, "IA-64 bundle address must be aligned to 16 bytes");
+    ia_pack(bytes, 0, 5, choice->template_value);
+    for (slot = 0; slot < 3; ++slot) {
+        unsigned unit = tp->unit[slot], end = slot;
+        ia_encoding *e = &expected[logical];
+        if (unit == CDISASM_IA64_UNIT_L) {
+            unit = CDISASM_IA64_UNIT_X;
+            end = 2;
+        }
+        if (k < choice->count && choice->slot[k] == slot) {
+            ctx->line = items[k].line->number;
+            if (!ia_encode(ctx, items[k].line->body, unit, e)) return xc_error(ctx, "invalid IA-64 operands or unavailable form: %s", items[k].line->body);
+            ++k;
+        } else if (!ia_nop(ctx, unit, e)) return xc_error(ctx, "cannot encode IA-64 padding nop");
+        if (!cdisasm_ia64_check_placement(e->form->id, (uint8_t)choice->template_value, (uint8_t)slot, (uint8_t)ctx->ia64_previous_stop, e->qp))
+            return xc_error(ctx, "IA-64 selected form violates slot/group/stop requirements");
+        slots[logical++] = slot;
+        ia_pack(bytes, 5 + 41 * end, 41, e->word);
+        if (end != slot) ia_pack(bytes, 46, 41, e->extension);
+        slot = end;
+    }
+    if (ctx->final) {
+        unsigned i, j;
+        if (cdisasm_ia64_decode_bundle(ctx->processor, 64, bytes, 16, ctx->pc, NULL, &decoded) != 16 || decoded.template_value != choice->template_value ||
+            decoded.stop_mask != tp->stop_mask || decoded.logical_count != logical)
+            return xc_error(ctx, "IA-64 bundle failed decode-back verification");
+        for (i = 0; i < logical; ++i) {
+            const ia_encoding *e = &expected[i];
+            const cdisasm_ia64_instruction *d = &decoded.instruction[i];
+            if (d->form_id != e->form->id || d->qp != e->qp || d->word != e->word || d->extension != e->extension || d->slot_index != slots[i] ||
+                d->operand_count != e->form->operand_count)
+                return xc_error(ctx, "IA-64 slot identity failed decode-back verification");
+            for (j = 0; j < d->operand_count; ++j)
+                if (d->operand[j].kind != e->form->operand[j].kind || d->operand[j].value != e->values[j] || d->operand[j].bits != e->form->operand[j].bits ||
+                    d->operand[j].is_signed != e->form->operand[j].is_signed || d->operand[j].shift != e->form->operand[j].shift ||
+                    ((d->operand[j].kind == 6 || d->operand[j].kind == 29) && d->operand[j].target != ctx->pc + e->values[j]))
+                    return xc_error(ctx, "IA-64 typed operand failed decode-back verification");
+        }
+    }
+    ctx->ia64_previous_stop = (tp->stop_mask & 4u) != 0;
+    return xc_append(ctx, bytes, 16);
+}
+static int ia_prepare(xc_context *ctx, ia_item *item)
+{
+    unsigned i, found = 0;
+    xc_context probe = *ctx;
+    probe.ia64_layout_probe = true;
+    ctx->line = item->line->number;
+    for (i = 0; i < 6; ++i) {
+        memset(&item->unit[i], 0, sizeof(item->unit[i]));
+        if (i != 4 && ia_encode(&probe, item->line->body, 1u << i, &item->unit[i])) found = 1;
+    }
+    return found ? 1 : xc_error(ctx, "invalid IA-64 mnemonic, operands or profile: %s", item->line->body);
+}
+/* A bounded six-instruction lookahead minimizes bundle count, padding, then
+ * template/slot order. Each recursive step consumes at least one operation. */
+typedef struct ia_memo {
+    unsigned score, pads;
+    ia_choice choice;
+} ia_memo;
+static unsigned ia_plan_inner(xc_context *ctx, ia_item *items, unsigned n, unsigned *pads, ia_choice *first, ia_memo memo[IA_WINDOW + 1][2])
+{
+    unsigned best = 100, bestpad = 100, t, pattern;
+    ia_memo *entry = &memo[n][ctx->ia64_previous_stop ? 1 : 0];
+    if (entry->score) {
+        *pads = entry->pads;
+        *first = entry->choice;
+        return entry->score;
+    }
+    for (t = 0; t < 32; ++t)
+        for (pattern = 1; pattern < 8; ++pattern) {
+            ia_choice choice, next;
+            unsigned restpad = 0, score, pad;
+            xc_context tail = *ctx;
+            /* Do not introduce an L+X operation solely as automatic padding. */
+            if ((t == 4 || t == 5) && !(pattern & 2u)) continue;
+            if (!ia_candidate(ctx, items, n, t, pattern, &choice)) continue;
+            tail.ia64_previous_stop = (cdisasm_ia64_templates()[t].stop_mask & 4u) != 0;
+            score = 1 + (choice.count < n ? ia_plan_inner(&tail, items + choice.count, n - choice.count, &restpad, &next, memo) : 0);
+            pad = choice.padding + restpad;
+            if (score < best || (score == best && pad < bestpad)) {
+                best = score;
+                bestpad = pad;
+                *first = choice;
+            }
+        }
+    *pads = bestpad;
+    entry->score = best;
+    entry->pads = bestpad;
+    if (best < 100) entry->choice = *first;
+    return best;
+}
+static unsigned ia_plan(xc_context *ctx, ia_item *items, unsigned n, unsigned *pads, ia_choice *first)
+{
+    ia_memo memo[IA_WINDOW + 1][2] = {0};
+    return ia_plan_inner(ctx, items, n, pads, first, memo);
+}
+int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
+{
+    ia_item items[IA_WINDOW];
+    unsigned n = 0, i, pads;
+    size_t pos = 0;
+    ia_choice choice;
+    int explicit_bundle = !strcmp(lines[0].body, "{");
+    const char *template_name = NULL;
+    memset(items, 0, sizeof(items));
+    if (explicit_bundle) {
+        pos = 1;
+        if (pos >= count || lines[pos].body[0] != '.') return xc_error(ctx, "explicit IA-64 bundle requires a template");
+        template_name = lines[pos++].body + 1;
+    }
+    while (pos < count) {
+        xc_line *line = &lines[pos];
+        if (line->equ || (!explicit_bundle && pos && line->symbol != SIZE_MAX)) break;
+        if (!*line->body) {
+            ++pos;
+            continue;
+        }
+        if (!strcmp(line->body, ";;")) {
+            if (!n || items[n - 1].stop) return xc_error(ctx, "IA-64 stop requires a preceding instruction");
+            items[n - 1].stop = 1;
+            items[n - 1].end = ++pos;
+            continue;
+        }
+        if (explicit_bundle && !strcmp(line->body, "}")) {
+            ++pos;
+            break;
+        }
+        if (!xc_ia64_is_code(line->body) || !strcmp(line->body, "{")) break;
+        if (!strcmp(line->body, "}")) return xc_error(ctx, "unmatched IA-64 closing brace");
+        if (n == IA_WINDOW) break;
+        items[n].line = line;
+        items[n].end = pos + 1;
+        if (!ia_prepare(ctx, &items[n])) return 0;
+        ++n;
+        ++pos;
+    }
+    if (explicit_bundle) {
+        int found = 0;
+        if (!pos || strcmp(lines[pos - 1].body, "}")) return xc_error(ctx, "unterminated or overfull IA-64 bundle");
+        if (n > 3) return xc_error(ctx, "too many instructions in IA-64 bundle");
+        for (i = 0; i < 32; ++i) {
+            const cdisasm_ia64_template *t = &cdisasm_ia64_templates()[i];
+            unsigned pattern = 0, slot = 0, j;
+            if (!t->valid || !xc_equal(template_name, t->name)) continue;
+            for (j = 0; j < n && slot < 3; ++j) {
+                pattern |= 1u << slot;
+                slot += t->unit[slot] == 16 ? 2 : 1;
+            }
+            if (j != n) continue;
+            if (!n) {
+                memset(&choice, 0, sizeof(choice));
+                choice.template_value = i;
+                if (t->stop_mask) continue;
+                found = 1;
+                break;
+            }
+            if (ia_candidate(ctx, items, n, i, pattern, &choice) && choice.count == n) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) return xc_error(ctx, "invalid IA-64 template, slot placement or stop pattern");
+        for (size_t label = 1; label < pos; ++label)
+            if (lines[label].symbol != SIZE_MAX) {
+                unsigned logical = 0;
+                while (logical < n && items[logical].line < &lines[label]) ++logical;
+                if (logical >= n) return xc_error(ctx, "label must identify an instruction slot inside a bundle");
+                xc_bind_symbol(ctx, lines[label].symbol, ctx->pc + choice.slot[logical]);
+            }
+        *used = pos;
+    } else {
+        if (!n) return xc_error(ctx, "expected IA-64 instruction");
+        if (ia_plan(ctx, items, n, &pads, &choice) >= 100) return xc_error(ctx, "IA-64 placement or required stop cannot be represented; write ;; explicitly");
+        *used = items[choice.count - 1].end;
+    }
+    return ia_emit_bundle(ctx, items, &choice);
+}
+#else
+int xc_ia64_processor_valid(xc_context *ctx)
+{
+    return xc_error(ctx, "IA-64 backend is disabled");
+}
+int xc_ia64_is_code(const char *text)
+{
+    (void)text;
+    return 0;
+}
+int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
+{
+    (void)lines;
+    (void)count;
+    (void)used;
+    return xc_error(ctx, "IA-64 backend is disabled");
+}
+#endif
