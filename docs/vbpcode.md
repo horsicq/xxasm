@@ -52,7 +52,7 @@ cases and 1,607 canonical name/mode cases. All 20 variable slots per mode
 (17 names, seven recipes) are represented. Runtime review is complete under the assumption above.
 Owned fixed-layout fixtures supply 7,920 assembler invocations across 1,980 mappings;
 40 variable mappings retain separate reviewed proofs.
-repeated no-operand cases are not distinct boundary inputs. ParmAry1St.opFC8F's
+Repeated no-operand cases are not distinct boundary inputs. ParmAry1St.opFC8F's
 second operand is a signed 16-bit element index: for example,
 `ParmAry1St.opFC8F arg_0, -1` encodes `FC 8F 00 00 FF FF` in both modes.
 Negative encoded indices do not assert valid runtime array bounds. The encoder
