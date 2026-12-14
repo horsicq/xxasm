@@ -20,13 +20,14 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   `XXASM_USE_VBPCODE` automatically disables when compatible xxbyte is absent;
   published builds do not require the unpublished xxbyte project.
 - The VB catalog has 2,296 exact mode/slot round trips and 1,607 canonical
-  name/mode cases. These are shared-decoder checks: the independent operand
-  audit and real-procedure evidence remain open. VB5/VB6 intrinsic event
+  name/mode cases. These are shared-decoder checks; real-procedure evidence remains open. VB5/VB6 intrinsic event
   tables now have separate runtime-backed provenance and reproducible generation.
   Fix decimal double rounding with exact integer midpoint comparisons; add
   rational-oracle boundary tests and allocator failure injection.
-  Independent operand review now covers 422 handlers / 802 mappings;
-  1,097 handlers / 1,494 mappings remain pending. See docs/vbpcode.md.
+  Operand review now covers all 2,296 mappings / 1,519 handler entries, with
+  zero pending or undecidable mappings, explicitly under V33's runtime-frame
+  safety assumption. Fixed reviewed fixtures cover 1,980 mappings / 7,920 vectors;
+  40 variable mappings retain separate proofs. See docs/vbpcode.md.
 - Add 29 retro profiles across MOS65XX, Intel/Z80/SM83/eZ80 and M680X,
   with 6,900 public forms and 21,855 profile/form/state tuples. Preserve
   existing CPU/form identities and previously supported profile decoding.

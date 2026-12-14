@@ -33,7 +33,11 @@ sibling discovery. Parent targets and found packages are authoritative.
 Published builds without xxbyte remain supported. Enabled installed builds
 require xxbyte's local CMake package; xxbyte itself is not published.
 
-The full runtime operand-handler audit is still incomplete. VB5/VB6 intrinsic
+Operand review covers all 2,296 mode/slot mappings and 1,519 handler entries
+for the pinned VB5/VB6 DLLs, with zero pending or undecidable mappings. V33
+completion explicitly assumes that runtime-computed buffers do not overwrite
+callee-saved register slots or return addresses unless derived from those slots;
+this is a frame-safety assumption, not a proved memory-safety property. VB5/VB6 intrinsic
 event tables are independently extracted from the pinned Microsoft DLLs. Catalog
 round trips establish shared-decoder consistency, not independent runtime proof.
 No runtime execution or real compiler-produced procedure coverage is claimed.
@@ -45,15 +49,14 @@ rejected; finite overflow is rejected and underflow rounds to signed zero.
 
 Current coverage is 2,296 exact mode/slot round trips, 2,296 patterned-operand
 cases and 1,607 canonical name/mode cases. All 20 variable slots per mode
-(17 names, seven recipes) are represented. Independent runtime review is complete
-for 422 handlers / 802 mappings; 1,097 handlers / 1,494 mappings remain
-pending: 846 call/helper, 603 conditional and 45 stream-rewrite mappings.
-Owned reviewed fixtures supply 2,104 assembler invocations across 526 mappings;
+(17 names, seven recipes) are represented. Runtime review is complete under the assumption above.
+Owned fixed-layout fixtures supply 7,920 assembler invocations across 1,980 mappings;
+40 variable mappings retain separate reviewed proofs.
 repeated no-operand cases are not distinct boundary inputs. ParmAry1St.opFC8F's
 second operand is a signed 16-bit element index: for example,
 `ParmAry1St.opFC8F arg_0, -1` encodes `FC 8F 00 00 FF FF` in both modes.
 Negative encoded indices do not assert valid runtime array bounds. The encoder
-consumes xxbyte's corrected public recipe. Full runtime acceptance still fails;
-shared-decoder agreement and residual control-flow graphs do not complete the
-pending helper, exceptional-return, cursor or variable-list contracts. VB5/VB6 have
+consumes xxbyte's corrected public recipe. The pinned-runtime operand-coverage gate passes under the recorded assumption.
+Shared-decoder agreement is still distinct from runtime-derived review; other
+runtime versions, execution and compiler-produced samples remain unverified. VB5/VB6 have
 464/481 intrinsic event slots and 595/630 named ordinal exports respectively.

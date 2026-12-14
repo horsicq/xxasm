@@ -90,7 +90,10 @@ Stops must be written as `;;`; dependency scheduling is not performed.
 See [IA-64 assembly](docs/ia64.md) for syntax and profile limitations.
 
 VB decimal parsing uses exact midpoint comparisons with ties-to-even rounding.
-VB5/VB6 intrinsic event tables are independently validated; the complete operand
-review covers 422 handlers / 802 mode/slot mappings, with 1,494 mappings
-(1,097 distinct handlers) still pending.
+VB5/VB6 intrinsic event tables are independently validated. Operand review covers all 2,296 mode/slot mappings and 1,519 handler entries
+for the pinned VB5/VB6 DLLs, with zero pending or undecidable mappings. V33
+completion explicitly assumes that runtime-computed buffers do not overwrite
+callee-saved register slots or return addresses unless derived from those slots;
+this is a frame-safety assumption, not a proved memory-safety property.
+See [VB evidence and limits](docs/vbpcode.md).
 No compiler-produced real-procedure or runtime execution coverage is claimed.
