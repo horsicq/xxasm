@@ -4,7 +4,15 @@
 
 Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0.
 
-- Enforce Q1's shared IA-64 AR/CR/unit/base-update restrictions and operand-sensitive
+- Complete the A0–A6 IA-64 static/manual audit with cdisasm: 123 formats,
+  2,812 recipes, 485 aliases, all 129 ledger items complete and zero pending.
+  Full-scope static/manual acceptance passes; the separate complete GNU witness
+  gate still lacks 625 catalog and two MLX alias witnesses.
+- Use checked shared alias expansion: generic break/nop/hint stays imm21 in
+  MLX, unsigned decrement aliases reject zero, and cmp4 source notation retains
+  its 2^32 endpoint. Share reviewed PSR/predicate/native-facility checks and keep
+  existing form identities and canonical encodings stable.
+- Enforce shared IA-64 AR/CR/unit/base-update restrictions and operand-sensitive
   IIB0/1 availability, including checked nop.i/break.i MLX aliases.
 - Consume the corrected signed ParmAry1St element-index recipe in both VB modes;
   xxbyte also hardens import/pointer checks and complete UTF16 member rendering.
@@ -13,7 +21,8 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   MLX long forms, labels, exact selectors and typed verification of every slot.
   `XXASM_ENABLE_IA64` defaults ON; six names expose five profiles. Written stops
   are preserved; dependency scheduling is not performed. Native availability
-  follows the current metadata, whose full audit remains open. See docs/ia64.md.
+  follows the reviewed metadata; optional facilities and runtime-state limits
+  remain explicit. See docs/ia64.md.
 - Add optional `vb5pcode` and `vb6pcode` raw-procedure assembly through public
   xxbyte recipes and typed decode-back, including full variable-length lists,
   procedure-relative labels, opcode selectors and exact float/UI1 bit syntax.
@@ -24,7 +33,7 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   tables now have separate runtime-backed provenance and reproducible generation.
   Fix decimal double rounding with exact integer midpoint comparisons; add
   rational-oracle boundary tests and allocator failure injection.
-  Operand review now covers all 2,296 mappings / 1,519 handler entries, with
+  V0–V33 operand review covers all 2,296 mappings / 1,519 handler entries, with
   zero pending or undecidable mappings, explicitly under V33's runtime-frame
   safety assumption. Fixed reviewed fixtures cover 1,980 mappings / 7,920 vectors;
   40 variable mappings retain separate proofs. See docs/vbpcode.md.

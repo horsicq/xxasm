@@ -270,13 +270,22 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         for (j = 0; j < inputs; ++j)
             if (!ia_value(&trial, parts[j], alias ? alias->input_kind[j] : f->operand[j].kind, name, &input[j])) break;
         if (j != inputs) continue;
-        if (alias && !trial.unresolved && !cdisasm_ia64_alias_expand(alias->id, input, inputs, (uint8_t)qp, &w, &l)) continue;
-        if (alias) {
+        if (alias && !trial.unresolved) {
+            if (!cdisasm_ia64_alias_expand_values(alias->id, input, inputs, (uint8_t)qp, values, f->operand_count)) continue;
+        } else if (alias) {
             for (j = 0; j < f->operand_count; ++j) {
                 const cdisasm_ia64_alias_operand *a = &alias->operand[j];
                 values[j] = (a->input < 0 ? 0 : input[(unsigned)a->input]) * (uint64_t)(int64_t)a->scale + (uint64_t)(int64_t)a->offset;
             }
         } else memcpy(values, input, sizeof(values));
+        /* SDM3 Table2-18 p3:43 permits the upper uint32 interval as source
+         * notation for unsigned cmp4 immediates. The public form recipe keeps
+         * its canonical sign-extended imm8 values; aliases normalize through
+         * alias_expand_values after applying their documented transformations. */
+        if (!alias && !strcmp(f->format, "A8") &&
+            (!strcmp(f->name, "cmp4.ltu") || !strcmp(f->name, "cmp4.ltu.unc")) &&
+            values[2] >= UINT64_C(0xffffff80) && values[2] <= UINT64_C(0xffffffff))
+            values[2] |= UINT64_C(0xffffffff00000000);
         /* Intel alloc i/l are syntactic partitions of sol; decoder normalizes i=0. */
         if (!strcmp(f->format, "M34") && f->operand_count == 6) {
             if (values[2] > 96 || values[3] > 96 || values[2] + values[3] > 96) continue;

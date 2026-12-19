@@ -235,6 +235,7 @@ if(XXASM_ENABLE_IA64)
                 uint64_t v[6]={0},w=0,l=0;
                 return !cdisasm_ia64_forms() + !cdisasm_ia64_aliases()
                     + !cdisasm_ia64_symbols()
+                    + cdisasm_ia64_alias_expand_values(1,v,2,0,v,3)
                     + cdisasm_ia64_form_encode(1,v,1,0,&w,&l)
                     + cdisasm_ia64_check_operands(1,v,1,0)
                     + cdisasm_ia64_native_profiles(1,v,1)

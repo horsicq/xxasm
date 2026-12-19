@@ -87,11 +87,18 @@ IA-64 assembly supports explicit bundles and automatic order-preserving packing,
 all public cdisasm recipes, aliases, predicates, completers and MLX long forms.
 Select `ia64`, `ia64-sdm23`, `itanium`, `itanium2`, `itanium9300` or `itanium9500`.
 Stops must be written as `;;`; dependency scheduling is not performed.
+Round A full-scope static/manual acceptance passes for all 123 formats, 2,812
+recipes and 485 aliases, with zero pending ledger items. Native catalog checks
+accept 12,515 profile/unit tuples and reject 2,180 unavailable combinations.
+GNU catalog evidence is 2,314 exact / 2,939 attempts; aliases are 639 / 641.
+The 625+2 unsupported witnesses remain separate from manual completion, with
+zero unexplained differences and no hardware execution claim.
 See [IA-64 assembly](docs/ia64.md) for syntax and profile limitations.
 
 VB decimal parsing uses exact midpoint comparisons with ties-to-even rounding.
 VB5/VB6 intrinsic event tables are independently validated. Operand review covers all 2,296 mode/slot mappings and 1,519 handler entries
-for the pinned VB5/VB6 DLLs, with zero pending or undecidable mappings. V33
+for the pinned VB5/VB6 DLLs after V0–V33, with zero pending or undecidable
+mappings. V33
 completion explicitly assumes that runtime-computed buffers do not overwrite
 callee-saved register slots or return addresses unless derived from those slots;
 this is a frame-safety assumption, not a proved memory-safety property.
