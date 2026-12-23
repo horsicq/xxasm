@@ -6,8 +6,18 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
 
 - Complete the A0–A6 IA-64 static/manual audit with cdisasm: 123 formats,
   2,812 recipes, 485 aliases, all 129 ledger items complete and zero pending.
-  Full-scope static/manual acceptance passes; the separate complete GNU witness
-  gate still lacks 625 catalog and two MLX alias witnesses.
+  Full-scope static/manual acceptance passes. W1's complete external byte-witness
+  gate still lacks 625 catalog specimens; all 641 alias specimens now have exact
+  support, while two GNU MLX source spellings remain unsupported.
+- Add GNU-compatible alloc/.regstk source-frame declarations, inN/locN/outN
+  and indexed .rotr/.rotf/.rotp names, with optional strict/off frame policies.
+  Source declarations are lexical; no runtime CFM or control-flow state is inferred.
+- Use cdisasm's partial dependency analysis in automatic packing. Insert stops
+  for modeled hazards, 42 mandatory trailing-stop forms and three leading-group
+  forms, including dependencies on generated padding. Preserve explicit bytes
+  and expose warnings via per-call callbacks or --ia64-dependency-error.
+  Serialization, remaining RSE effects, dynamic identities and full exception
+  coverage remain incomplete; assembly is not a dependency-free certificate.
 - Use checked shared alias expansion: generic break/nop/hint stays imm21 in
   MLX, unsigned decrement aliases reject zero, and cmp4 source notation retains
   its 2^32 endpoint. Share reviewed PSR/predicate/native-facility checks and keep
@@ -20,7 +30,8 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
   explicit bundles, deterministic automatic packing, predicates, completers,
   MLX long forms, labels, exact selectors and typed verification of every slot.
   `XXASM_ENABLE_IA64` defaults ON; six names expose five profiles. Written stops
-  are preserved; dependency scheduling is not performed. Native availability
+  are preserved; automatic mode adds boundaries for modeled hazards and required
+  placement. Instructions are never reordered. Native availability
   follows the reviewed metadata; optional facilities and runtime-state limits
   remain explicit. See docs/ia64.md.
 - Add optional `vb5pcode` and `vb6pcode` raw-procedure assembly through public

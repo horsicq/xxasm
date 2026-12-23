@@ -86,13 +86,27 @@ for syntax, exact round trips, dependency behavior and current audit limits.
 IA-64 assembly supports explicit bundles and automatic order-preserving packing,
 all public cdisasm recipes, aliases, predicates, completers and MLX long forms.
 Select `ia64`, `ia64-sdm23`, `itanium`, `itanium2`, `itanium9300` or `itanium9500`.
-Stops must be written as `;;`; dependency scheduling is not performed.
+Write `;;` for explicit stops. Automatic mode inserts stops for modeled
+hazards and mandatory boundaries; explicit/braced code preserves bytes and
+reports dependency warnings, or errors with `--ia64-dependency-error`.
+The checker remains partial: serialization, full RSE effects, runtime identities
+and the complete exception matrix are open. Successful assembly is not a
+dependency-free certificate. Source frame/rotating declarations are supported;
+`.framecheck strict` adds bounds checks against a declared frame.
 Round A full-scope static/manual acceptance passes for all 123 formats, 2,812
 recipes and 485 aliases, with zero pending ledger items. Native catalog checks
 accept 12,515 profile/unit tuples and reject 2,180 unavailable combinations.
-GNU catalog evidence is 2,314 exact / 2,939 attempts; aliases are 639 / 641.
-The 625+2 unsupported witnesses remain separate from manual completion, with
-zero unexplained differences and no hardware execution claim.
+GNU source-to-byte assembly gives 2,314 exact / 2,939 catalog attempts and
+639 exact / 641 alias attempts. W1 additionally decodes the emitted bytes with
+GNU 2.40/2.47, yaxpeax-ia64, Ghidra-Rare and HP Ski: 2,314 catalog specimens
+and all 641 alias specimens have complete exact external support. The final
+catalog classes are 1,789 GNU exact, zero independent-only exact, 525
+witness-disagreement/manual-resolved and 625 manual-only; aliases are 629 GNU
+exact and 12 witness-disagreement/manual-resolved. There are zero unexplained
+differences. The 625 manual-only entries and two GNU MLX source-spelling
+rejections are separate limits; byte witnesses close both alias encoding gaps.
+NaT, privilege, PSR/RSC faults and RSE spill/fill remain execution-only;
+no IA-64 hardware execution is claimed.
 See [IA-64 assembly](docs/ia64.md) for syntax and profile limitations.
 
 VB decimal parsing uses exact midpoint comparisons with ties-to-even rounding.

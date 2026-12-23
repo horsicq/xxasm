@@ -35,7 +35,9 @@ require xxbyte's local CMake package; xxbyte itself is not published.
 
 The V0-V33 operand review covers all 2,296 mode/slot mappings and 1,519
 handler entries for MSVBVM50 5.2.82.44 and MSVBVM60 6.0.98.2, with zero
-pending or undecidable mappings. R2 revalidation retains those results.
+pending or undecidable mappings. This is completion for those two pinned
+runtime versions under the explicit contracts below; the R3 release rerun
+retains that scope.
 
 | Pinned runtime | Valid slots | Invalid slots | Reviewed handler entries | Canonical names |
 | --- | ---: | ---: | ---: | ---: |
@@ -66,7 +68,12 @@ seven recipes) are represented: 148 exact cases, 84 malformed/overflow rejection
 checks and 148 truncated inputs. These overlapping test dimensions are not
 additional independent opcode coverage. Owned fixed-layout fixtures supply
 7,920 assembler invocations across 1,980 mappings; 40 variable mappings retain
-separate reviewed proofs. Runtime review is complete under the assumptions above.
+separate reviewed proofs. Decoder fixed-layout fixtures additionally check
+20,384 truncated prefixes. The robustness suite covers 131,584 one/two-byte
+mode inputs, 2,000,000 deterministic random/mutated inputs and 1,948,565
+successful prefix comparisons (seed `0x5B6C011`). These overlapping checks do
+not provide another runtime-version or execution witness. Runtime review is
+complete under the assumptions above.
 Repeated no-operand cases are not distinct boundary inputs. ParmAry1St.opFC8F's
 second operand is a signed 16-bit element index: for example,
 `ParmAry1St.opFC8F arg_0, -1` encodes `FC 8F 00 00 FF FF` in both modes.

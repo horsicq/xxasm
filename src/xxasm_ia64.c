@@ -25,7 +25,7 @@ typedef struct ia_encoding {
 typedef struct ia_item {
     xc_line *line;
     size_t end;
-    unsigned stop;
+    unsigned stop, exact_stop;
     ia_encoding unit[6];
 } ia_item;
 typedef struct ia_dependency_state {
@@ -527,9 +527,9 @@ static void ia_pack(uint8_t *bytes, unsigned bit, unsigned width, uint64_t value
     for (i = 0; i < width; ++i)
         if ((value >> i) & 1u) bytes[(bit + i) / 8] |= (uint8_t)(1u << ((bit + i) % 8));
 }
-/* Enumerate placements preserving order. Stops can cross padding only between
- * the same user operations. Automatic dependency analysis adds stop requests
- * before entering this unchanged placement search. */
+/* Enumerate placements preserving order. Ordinary stops can cross padding
+ * between the same source operations. A dependency on generated padding pins
+ * its preceding stop immediately after the source operation. */
 static int ia_candidate(xc_context *ctx, ia_item *items, unsigned n, unsigned t, unsigned pattern, ia_choice *choice)
 {
     const cdisasm_ia64_template *tp = &cdisasm_ia64_templates()[t];
@@ -553,6 +553,7 @@ static int ia_candidate(xc_context *ctx, ia_item *items, unsigned n, unsigned t,
             if (have) {
                 unsigned stops = tp->stop_mask & (between | (1u << last));
                 if (!!stops != !!items[k - 1].stop || (stops && (stops & (stops - 1)))) return 0;
+                if (items[k - 1].exact_stop && stops != (1u << last)) return 0;
                 stop_seen |= stops;
             } else if (tp->stop_mask & before_mask) return 0;
             if (!cdisasm_ia64_check_placement(enc->form->id, (uint8_t)t, (uint8_t)slot, (uint8_t)ctx->ia64_previous_stop, enc->qp)) return 0;
@@ -568,6 +569,7 @@ static int ia_candidate(xc_context *ctx, ia_item *items, unsigned n, unsigned t,
     {
         unsigned tail = tp->stop_mask & ~((1u << last) - 1u);
         if (!!tail != !!items[k - 1].stop || (tail && (tail & (tail - 1)))) return 0;
+        if (items[k - 1].exact_stop && tail != (1u << last)) return 0;
         stop_seen |= tail;
     }
     if (stop_seen != tp->stop_mask) return 0;
@@ -729,6 +731,18 @@ static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice 
     state->bundles[state->count] = *bundle;
     memset(state->lines[state->count], 0, sizeof(*state->lines));
     for (i = 0; i < choice->count; ++i) state->lines[state->count][choice->slot[i]] = items[i].line->number;
+    /* Padding participates in the architectural dependency rules. Attribute
+     * its diagnostics to the following source operation, or the preceding one
+     * for trailing padding, rather than exposing synthetic line zero. */
+    for (i = 0; i < 3; ++i) if (!state->lines[state->count][i]) {
+        unsigned k;
+        size_t line = ctx->line;
+        for (k = 0; k < choice->count; ++k) {
+            line = items[k].line->number;
+            if (choice->slot[k] > i) break;
+        }
+        state->lines[state->count][i] = line;
+    }
     memset(state->taken + state->count * 3, CDISASM_IA64_EFFECT_UNKNOWN, 3);
     for (i = 0; i < bundle->logical_count; ++i) {
         const cdisasm_ia64_instruction *instruction = &bundle->instruction[i];
@@ -769,6 +783,7 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
     }
     dependencies = ia_dependency_check(ctx, items, choice, &decoded, !automatic, &first_slot);
     if (dependencies < 0 || (dependencies && !automatic && ctx->final && ctx->ia64_dependency_error)) return 0;
+    if (dependencies && automatic) return xc_error(ctx, "IA-64 automatic bundle still has an unresolved dependency");
     if (!xc_append(ctx, bytes, 16)) return 0;
     state = (ia_dependency_state *)ctx->ia64_dependencies;
     ++state->count;
@@ -780,6 +795,7 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
 static int ia_stop_before(xc_context *ctx)
 {
     ia_dependency_state *state = (ia_dependency_state *)ctx->ia64_dependencies;
+    if (ctx->ia64_previous_stop) return xc_error(ctx, "IA-64 dependency cannot be resolved by another preceding stop");
     if (state && state->count && state->last_automatic) {
         cdisasm_ia64_bundle *previous = &state->bundles[state->count - 1];
         if (!xc_ia64_patch_stop(ctx)) return 0;
@@ -790,11 +806,22 @@ static int ia_stop_before(xc_context *ctx)
         ctx->ia64_previous_stop = true;
         return 1;
     }
-    /* An explicit bundle is immutable. A padding-only bundle puts a stop
-     * between it and the following automatic operation without changing it. */
+    /* An explicit bundle is immutable. A padding-only boundary is usable only
+     * if those nops can legally share its final group. For example, the CFM
+     * rows still apply to predicated nop instructions (SDM3 pp3:376,389,394). */
     {
         ia_choice padding = {0};
+        uint8_t bytes[16];
+        cdisasm_ia64_bundle decoded;
+        xc_context probe = *ctx;
+        unsigned first_slot;
+        int dependencies;
         padding.template_value = 1;
+        if (!ia_build_bundle(&probe, NULL, &padding, bytes, &decoded)) return 0;
+        dependencies = ia_dependency_check(ctx, NULL, &padding, &decoded, 0, &first_slot);
+        if (dependencies < 0) return 0;
+        if (dependencies)
+            return xc_error(ctx, "IA-64 automatic boundary after explicit code has a dependency; end the explicit bundle with ;;");
         return ia_emit_bundle(ctx, NULL, &padding, 1);
     }
 }
@@ -981,9 +1008,17 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
             dependencies = ia_dependency_check(ctx, items, &choice, &decoded, 0, &slot);
             if (dependencies < 0) return 0;
             if (!dependencies) break;
-            for (k = 0; k < choice.count && choice.slot[k] != slot; ++k) { }
-            if (k == choice.count) return xc_error(ctx, "IA-64 dependency unexpectedly involves padding");
-            if (k) items[k - 1].stop = 1;
+            for (k = 0; k < choice.count && choice.slot[k] < slot; ++k) { }
+            if (k) {
+                int padding = k == choice.count || choice.slot[k] != slot;
+                /* A stop requested for a source consumer may float past
+                 * padding. If the padding itself depends on the producer,
+                 * strengthen the request and retry with an immediate stop. */
+                if (items[k - 1].stop && (!padding || items[k - 1].exact_stop))
+                    return xc_error(ctx, "IA-64 dependency cannot be resolved by another stop");
+                items[k - 1].stop = 1;
+                if (padding) items[k - 1].exact_stop = 1;
+            }
             else if (!ia_stop_before(ctx)) return 0;
         }
         xc_ia64_bind_prefix(ctx, lines, start);
