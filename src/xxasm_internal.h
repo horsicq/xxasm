@@ -12,6 +12,7 @@ typedef struct xc_line {
     size_t symbol; /* SIZE_MAX unless this line defines a symbol. */
     bool equ;
     size_t size;
+    size_t ia64_prefix; /* Automatic boundary padding before the labeled operation. */
 } xc_line;
 
 typedef struct xc_context xc_context;
@@ -96,6 +97,7 @@ void xc_ia64_reset(xc_context *ctx);
 int xc_ia64_directive(xc_context *ctx, const char *name, char *text);
 int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used);
 int xc_ia64_patch_stop(xc_context *ctx);
+void xc_ia64_bind_prefix(xc_context *ctx, xc_line *first, uint64_t start);
 int xc_append(xc_context *ctx, const void *bytes, size_t size);
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value);
 int xc_error(xc_context *ctx, const char *format, ...);

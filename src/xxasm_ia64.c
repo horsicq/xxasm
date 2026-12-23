@@ -31,6 +31,7 @@ typedef struct ia_item {
 typedef struct ia_dependency_state {
     cdisasm_ia64_bundle *bundles;
     size_t (*lines)[3];
+    uint8_t *taken;
     size_t count, capacity;
     int last_automatic;
 } ia_dependency_state;
@@ -96,6 +97,7 @@ void xc_ia64_reset(xc_context *ctx)
         ia_dependency_state *state = (ia_dependency_state *)ctx->ia64_dependencies;
         xx_mem_free(state->bundles);
         xx_mem_free(state->lines);
+        xx_mem_free(state->taken);
         xx_mem_free(state);
         ctx->ia64_dependencies = NULL;
     }
@@ -611,8 +613,13 @@ static int ia_build_bundle(xc_context *ctx, ia_item *items, const ia_choice *cho
         slot = end;
     }
     if (cdisasm_ia64_decode_bundle(ctx->processor, 64, bytes, 16, ctx->pc, NULL, decoded) != 16 || decoded->template_value != choice->template_value ||
-        decoded->stop_mask != tp->stop_mask || decoded->logical_count != logical)
+        decoded->stop_mask != tp->stop_mask || decoded->logical_count != logical) {
+        /* An unresolved operand may use the form's placeholder bits during
+         * layout. Those bits need not encode legal operands (e.g. alloc's new
+         * frame). The converged final pass always decodes and checks them. */
+        if (!ctx->final) { decoded->stop_mask = tp->stop_mask; return 2; }
         return xc_error(ctx, "IA-64 bundle failed decode-back verification");
+    }
     if (ctx->final) {
         unsigned i, j;
         for (i = 0; i < logical; ++i) {
@@ -651,6 +658,7 @@ static ia_dependency_state *ia_dependency_state_get(xc_context *ctx)
         size_t capacity = state->capacity ? state->capacity * 2 : 16;
         cdisasm_ia64_bundle *bundles;
         size_t (*lines)[3];
+        uint8_t *taken;
         if (capacity > SIZE_MAX / sizeof(*bundles) || capacity > SIZE_MAX / sizeof(*lines)) {
             xc_error(ctx, "IA-64 dependency sequence is too large"); return NULL;
         }
@@ -660,6 +668,9 @@ static ia_dependency_state *ia_dependency_state_get(xc_context *ctx)
         lines = (size_t (*)[3])xx_mem_realloc(state->lines, capacity * sizeof(*lines));
         if (!lines) { xc_error(ctx, "out of memory"); return NULL; }
         state->lines = lines;
+        taken = (uint8_t *)xx_mem_realloc(state->taken, capacity * 3);
+        if (!taken) { xc_error(ctx, "out of memory"); return NULL; }
+        state->taken = taken;
         state->capacity = capacity;
     }
     return state;
@@ -710,6 +721,7 @@ static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice 
 {
     ia_dependency_state *state = ia_dependency_state_get(ctx);
     cdisasm_ia64_dependency_report report;
+    cdisasm_ia64_dependency_options options = {0};
     ia_dependency_scan scan;
     uint32_t issues;
     unsigned i;
@@ -717,9 +729,20 @@ static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice 
     state->bundles[state->count] = *bundle;
     memset(state->lines[state->count], 0, sizeof(*state->lines));
     for (i = 0; i < choice->count; ++i) state->lines[state->count][choice->slot[i]] = items[i].line->number;
+    memset(state->taken + state->count * 3, CDISASM_IA64_EFFECT_UNKNOWN, 3);
+    for (i = 0; i < bundle->logical_count; ++i) {
+        const cdisasm_ia64_instruction *instruction = &bundle->instruction[i];
+        const char *name = cdisasm_ia64_forms()[instruction->form_id - 1].name;
+        /* SDM1 3.4 p1:40: only a taken short branch creates an implicit
+         * boundary. Loop branches depend on LC/EC and brl needs its stop. */
+        if (!instruction->qp && (!strncmp(name, "br.cond", 7) || !strncmp(name, "br.call", 7) ||
+            !strncmp(name, "br.ret", 6) || !strcmp(name, "br.ia")))
+            state->taken[state->count * 3 + instruction->slot_index] = CDISASM_IA64_EFFECT_TRUE;
+    }
+    options.branch_taken = state->taken;
     memset(&scan, 0, sizeof(scan));
     scan.ctx = ctx; scan.state = state; scan.first_slot = 3; scan.diagnose = diagnose;
-    issues = cdisasm_ia64_analyze_dependencies(state->bundles, state->count + 1, NULL, ia_dependency_found, &scan, &report);
+    issues = cdisasm_ia64_analyze_dependencies(state->bundles, state->count + 1, &options, ia_dependency_found, &scan, &report);
     if (issues & (CDISASM_IA64_DEP_BAD_ARGUMENT | CDISASM_IA64_DEP_BAD_INSTRUCTION | CDISASM_IA64_DEP_NO_MEMORY)) {
         xc_error(ctx, "IA-64 dependency analysis failed (0x%x)", (unsigned)issues); return -1;
     }
@@ -734,9 +757,16 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
     uint8_t bytes[16];
     cdisasm_ia64_bundle decoded;
     unsigned first_slot;
-    int dependencies;
+    int dependencies, built;
     ia_dependency_state *state;
-    if (!ia_build_bundle(ctx, items, choice, bytes, &decoded)) return 0;
+    built = ia_build_bundle(ctx, items, choice, bytes, &decoded);
+    if (!built) return 0;
+    if (built == 2) {
+        state = (ia_dependency_state *)ctx->ia64_dependencies;
+        if (state) { state->count = 0; state->last_automatic = 0; }
+        ctx->ia64_previous_stop = (decoded.stop_mask & 4u) != 0;
+        return xc_append(ctx, bytes, 16);
+    }
     dependencies = ia_dependency_check(ctx, items, choice, &decoded, !automatic, &first_slot);
     if (dependencies < 0 || (dependencies && !automatic && ctx->final && ctx->ia64_dependency_error)) return 0;
     if (!xc_append(ctx, bytes, 16)) return 0;
@@ -834,6 +864,7 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
     ia_item items[IA_WINDOW];
     unsigned n = 0, i, pads;
     size_t pos = 0;
+    uint64_t start = ctx->pc;
     ia_choice choice;
     int explicit_bundle = !strcmp(lines[0].body, "{");
     const char *template_name = NULL;
@@ -910,6 +941,21 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
         *used = pos;
     } else {
         if (!n) return xc_error(ctx, "expected IA-64 instruction");
+        /* Supply the public recipe's mandatory trailing stops before layout.
+         * SDM3 Rev2.3 brl pp3:30-31, bsw p3:34, clrrrb p3:37,
+         * cover p3:48, itc pp3:147-148, ptc.g/ga pp3:231-232 and
+         * rfi pp3:236-237; SDM-U V3-E pp149-150 confirms itc's stop.
+         * This supplies group boundaries, not instruction/data serialization.
+         * The placement checker still requires the stop
+         * immediately after the instruction; it cannot move across padding.
+         * Wait until source stops have been parsed so an explicit ;; remains
+         * valid. Explicit mode and braced bundles retain their written stops. */
+        if (!ctx->ia64_explicit)
+            for (i = 0; i < n; ++i)
+                for (unsigned unit = 0; unit < 6; ++unit)
+                    if (items[i].unit[unit].form &&
+                        (items[i].unit[unit].form->requirements & CDISASM_IA64_REQUIRE_STOP_AFTER))
+                        items[i].stop = 1;
         for (;;) {
             unsigned slot, k;
             int dependencies;
@@ -920,7 +966,9 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
                 return xc_error(ctx, "IA-64 placement or required stop cannot be represented; write ;; explicitly");
             if (ctx->ia64_explicit) break;
             probe = *ctx;
-            if (!ia_build_bundle(&probe, items, &choice, bytes, &decoded)) return 0;
+            dependencies = ia_build_bundle(&probe, items, &choice, bytes, &decoded);
+            if (!dependencies) return 0;
+            if (dependencies == 2) break;
             dependencies = ia_dependency_check(ctx, items, &choice, &decoded, 0, &slot);
             if (dependencies < 0) return 0;
             if (!dependencies) break;
@@ -929,6 +977,7 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
             if (k) items[k - 1].stop = 1;
             else if (!ia_stop_before(ctx)) return 0;
         }
+        xc_ia64_bind_prefix(ctx, lines, start);
         *used = items[choice.count - 1].end;
     }
     return ia_emit_bundle(ctx, items, &choice, !explicit_bundle && !ctx->ia64_explicit);

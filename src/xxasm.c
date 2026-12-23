@@ -1888,6 +1888,26 @@ void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value)
     symbol->known = true;
 }
 
+/* Keep labels on source operations when the automatic scheduler must insert a
+ * boundary-only bundle after immutable explicit code. Remember the prefix on
+ * source lines so the next layout pass does not bind/rebind different values. */
+void xc_ia64_bind_prefix(xc_context *ctx, xc_line *first, uint64_t start)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    xc_line *line = first;
+    size_t prefix = (size_t)(ctx->pc - start);
+    for (;;) {
+        if (!line->equ && line->symbol != SIZE_MAX &&
+            program->symbols[line->symbol].value == start + line->ia64_prefix) {
+            line->ia64_prefix = prefix;
+            xc_bind_symbol(ctx, line->symbol, ctx->pc);
+        }
+        if (line == program->lines || line[-1].size) break;
+        --line;
+    }
+    first->ia64_prefix = prefix;
+}
+
 static int xc_pass(xc_context *ctx, xc_program *program)
 {
     size_t index;
@@ -1922,7 +1942,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     for (index = 0; index < program->count; ++index) {
         xc_line *line = &program->lines[index];
         size_t begin = program->offset;
-        uint64_t value = ctx->pc;
+        uint64_t value = ctx->pc + (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64 ? line->ia64_prefix : 0);
         char *copy;
         ctx->line = line->number;
         ctx->unresolved = false;

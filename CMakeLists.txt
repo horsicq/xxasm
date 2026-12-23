@@ -208,7 +208,16 @@ if(XXASM_BUILD_TESTS)
         target_link_libraries(xxasm_ia64_state_tests PRIVATE xxasm::xxasm)
         add_test(NAME xxasm_ia64_state_tests COMMAND xxasm_ia64_state_tests)
         set_tests_properties(xxasm_ia64_state_tests PROPERTIES LABELS ia64)
+        add_executable(xxasm_ia64_dependencies_tests tests/test_ia64_dependencies.c)
+        target_link_libraries(xxasm_ia64_dependencies_tests PRIVATE xxasm::xxasm)
+        add_test(NAME xxasm_ia64_dependencies_tests COMMAND xxasm_ia64_dependencies_tests)
+        set_tests_properties(xxasm_ia64_dependencies_tests PROPERTIES LABELS ia64)
         find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ia64_dependencies_normalization.py")
+            add_test(NAME xxasm_ia64_dependency_normalization_tests COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ia64_dependencies_normalization.py")
+            set_tests_properties(xxasm_ia64_dependency_normalization_tests PROPERTIES LABELS ia64)
+        endif()
         set(XXASM_IA64_BINUTILS_ROOT "$ENV{HOME}/.cache/ia64vb-work/tools/binutils-2.40"
             CACHE PATH "Private IA-64 GNU 2.40 differential oracle")
         if(Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/ia64_state_differential.py" AND
@@ -218,6 +227,11 @@ if(XXASM_BUILD_TESTS)
                 --adapter $<TARGET_FILE:xxasm_ia64_state_tests> --tools "${XXASM_IA64_BINUTILS_ROOT}"
                 --output "${CMAKE_CURRENT_BINARY_DIR}/ia64-state-gnu" --jobs 4)
             set_tests_properties(xxasm_ia64_state_gnu PROPERTIES LABELS "ia64;oracle" TIMEOUT 180)
+            add_test(NAME xxasm_ia64_dependencies_gnu COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/ia64_dependencies_differential.py"
+                --adapter $<TARGET_FILE:xxasm_ia64_dependencies_tests> --tools "${XXASM_IA64_BINUTILS_ROOT}"
+                --output "${CMAKE_CURRENT_BINARY_DIR}/ia64-dependencies-gnu" --jobs 4)
+            set_tests_properties(xxasm_ia64_dependencies_gnu PROPERTIES LABELS "ia64;oracle" TIMEOUT 180)
         endif()
         add_executable(xxasm_ia64_format_boundaries_tests tests/test_ia64_format_boundaries.c)
         target_link_libraries(xxasm_ia64_format_boundaries_tests PRIVATE xxasm::xxasm)
