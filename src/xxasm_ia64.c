@@ -951,11 +951,20 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
          * Wait until source stops have been parsed so an explicit ;; remains
          * valid. Explicit mode and braced bundles retain their written stops. */
         if (!ctx->ia64_explicit)
-            for (i = 0; i < n; ++i)
+            for (i = 0; i < n; ++i) {
+                unsigned requirements = 0;
                 for (unsigned unit = 0; unit < 6; ++unit)
-                    if (items[i].unit[unit].form &&
-                        (items[i].unit[unit].form->requirements & CDISASM_IA64_REQUIRE_STOP_AFTER))
-                        items[i].stop = 1;
+                    if (items[i].unit[unit].form) requirements |= items[i].unit[unit].form->requirements;
+                if (requirements & CDISASM_IA64_REQUIRE_STOP_AFTER) items[i].stop = 1;
+                /* alloc/loadrs/flushrs must begin a group (SDM3 pp3:16,
+                 * 3:167,3:76). Supply this boundary before placement search:
+                 * an impossible layout cannot reach dependency analysis.
+                 * Preserve an existing boundary and explicit bundle bytes. */
+                if (requirements & CDISASM_IA64_REQUIRE_GROUP_FIRST) {
+                    if (i) items[i - 1].stop = 1;
+                    else if (!ctx->ia64_previous_stop && !ia_stop_before(ctx)) return 0;
+                }
+            }
         for (;;) {
             unsigned slot, k;
             int dependencies;
