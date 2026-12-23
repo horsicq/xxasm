@@ -20,6 +20,7 @@ typedef struct ia_encoding {
     const cdisasm_ia64_form *form;
     uint64_t word, extension, values[6];
     uint8_t qp;
+    uint8_t frame_known, frame_pending, inputs, locals, outputs, rotating;
 } ia_encoding;
 typedef struct ia_item {
     xc_line *line;
@@ -46,7 +47,8 @@ static int ia_prefix(const char *s, const char *prefix)
 int xc_ia64_is_code(const char *s)
 {
     static const char *directives[] = {"processor", "cpu",   "org",    "encoding", "align", "db",      "dw",     "dd",    "dq",    ".byte",    ".word",
-                                       ".long",     ".quad", ".align", ".p2align", ".text", ".global", ".globl", ".type", ".size", ".section", NULL};
+                                       ".long",     ".quad", ".align", ".p2align", ".text", ".global", ".globl", ".type", ".size", ".section",
+                                       ".regstk", ".rotr", ".rotf", ".rotp", ".proc", ".endp", ".framecheck", NULL};
     unsigned i;
     if (!*s) return 0;
     for (i = 0; directives[i]; ++i) {
@@ -68,6 +70,134 @@ static int ia_register(const char *text, const char *prefix, uint64_t *value)
     if (*end || n > 127) return 0;
     *value = n;
     return 1;
+}
+typedef struct ia_rot_alias {
+    struct ia_rot_alias *next;
+    unsigned kind, base, count;
+    char name[];
+} ia_rot_alias;
+
+void xc_ia64_reset(xc_context *ctx)
+{
+    ia_rot_alias *alias = (ia_rot_alias *)ctx->ia64_rot_aliases;
+    while (alias) {
+        ia_rot_alias *next = alias->next;
+        xx_mem_free(alias);
+        alias = next;
+    }
+    ctx->ia64_rot_aliases = NULL;
+    ctx->ia64_frame_known = false;
+    ctx->ia64_frame_pending = false;
+    ctx->ia64_inputs = ctx->ia64_locals = ctx->ia64_outputs = ctx->ia64_rotating = 0;
+    ctx->ia64_frame_check = ctx->ia64_default_frame_check;
+}
+
+/* GNU source aliases are not rotating physical registers. The encoding keeps
+ * logical indices; SDM1 4.1.1 and 4.5.1 define their runtime interpretation. */
+static int ia_source_register(xc_context *ctx, const char *text, unsigned kind, uint64_t *value)
+{
+    char prefix[2] = {"rfpb"[kind - 1], 0};
+    ia_rot_alias *a;
+    if (ia_register(text, prefix, value)) return 1;
+    if (kind == CDISASM_IA64_OP_GR) {
+        static const char *names[] = {"in", "loc", "out"};
+        unsigned sizes[3] = {ctx->ia64_inputs, ctx->ia64_locals, ctx->ia64_outputs};
+        unsigned bases[3] = {32, 32u + ctx->ia64_inputs, 32u + ctx->ia64_inputs + ctx->ia64_locals};
+        unsigned i;
+        for (i = 0; i < 3; ++i) if (ia_register(text, names[i], value)) {
+            if (ctx->ia64_frame_pending && !ctx->final) ctx->unresolved = true;
+            if (!ctx->ia64_frame_known && !ctx->unresolved) return xc_error(ctx, "No current frame for %s", text);
+            if (!ctx->unresolved && ctx->ia64_frame_check != 2 && *value >= sizes[i])
+                return sizes[i] ? xc_error(ctx, "Register number out of range 0..%u: %s", sizes[i] - 1, text) :
+                                  xc_error(ctx, "No current frame for %s", text);
+            *value += bases[i];
+            return *value <= 127;
+        }
+    }
+    for (a = (ia_rot_alias *)ctx->ia64_rot_aliases; a; a = a->next) {
+        size_t length = strlen(a->name), n = strlen(text);
+        char expression[IA_TEXT];
+        uint64_t index;
+        if (a->kind != kind || n <= length + 2 || strncmp(text, a->name, length) || text[length] != '[' || text[n - 1] != ']') continue;
+        if (n - length - 2 >= sizeof(expression)) return 0;
+        memcpy(expression, text + length + 1, n - length - 2);
+        expression[n - length - 2] = 0;
+        if (!xc_eval(ctx, expression, &index)) return 0;
+        if (!ctx->unresolved && index >= a->count) return xc_error(ctx, "Index out of range 0..%u for %s", a->count - 1, a->name);
+        *value = a->base + (ctx->unresolved ? 0 : index);
+        return 1;
+    }
+    return 0;
+}
+
+int xc_ia64_directive(xc_context *ctx, const char *name, char *text)
+{
+    char *parts[240];
+    int count, i;
+    if (xc_equal(name, ".framecheck")) {
+        if (xc_equal(text, "gnu")) ctx->ia64_frame_check = 0;
+        else if (xc_equal(text, "strict")) ctx->ia64_frame_check = 1;
+        else if (xc_equal(text, "off")) ctx->ia64_frame_check = 2;
+        else return xc_error(ctx, ".framecheck requires gnu, strict or off");
+        return 1;
+    }
+    if (xc_equal(name, ".proc") || xc_equal(name, ".endp")) {
+        /* Source frame declarations, like GNU 2.40, survive these markers.
+         * Flat binary output has no unwind or ELF procedure metadata. */
+        if (!*text) return xc_error(ctx, "%s requires a procedure name", name);
+        return 1;
+    }
+    if (xc_equal(name, ".regstk")) {
+        uint64_t v[4];
+        count = xc_split(text, parts, 4);
+        if (count != 4) return xc_error(ctx, ".regstk requires inputs, locals, outputs, rotating");
+        for (i = 0; i < 4; ++i) {
+            if (!xc_eval(ctx, parts[i], &v[i])) return 0;
+            if (ctx->unresolved || v[i] > 96) return xc_error(ctx, ".regstk counts must be known values in 0..96");
+        }
+        if (v[0] + v[1] + v[2] > 96 || v[3] > v[0] + v[1] + v[2])
+            return xc_error(ctx, ".regstk frame exceeds 96 or rotating registers exceed frame size");
+        if (ctx->ia64_frame_check == 1 && (v[3] & 7u)) return xc_error(ctx, ".regstk rotating size must be a multiple of 8 in strict mode");
+        ctx->ia64_inputs = (uint8_t)v[0]; ctx->ia64_locals = (uint8_t)v[1];
+        ctx->ia64_outputs = (uint8_t)v[2]; ctx->ia64_rotating = (uint8_t)v[3];
+        ctx->ia64_frame_known = true;
+        ctx->ia64_frame_pending = false;
+        return 1;
+    }
+    if (xc_equal(name, ".rotr") || xc_equal(name, ".rotf") || xc_equal(name, ".rotp")) {
+        unsigned kind = xc_equal(name, ".rotr") ? CDISASM_IA64_OP_GR : xc_equal(name, ".rotf") ? CDISASM_IA64_OP_FR : CDISASM_IA64_OP_PR;
+        unsigned used = 0, base = kind == CDISASM_IA64_OP_PR ? 16 : 32;
+        unsigned limit = kind == CDISASM_IA64_OP_GR ? ctx->ia64_rotating : kind == CDISASM_IA64_OP_FR ? 96 : 48;
+        if (kind == CDISASM_IA64_OP_GR && !ctx->ia64_frame_known) return xc_error(ctx, "No current frame for .rotr");
+        count = xc_split(text, parts, 240);
+        if (count <= 0) return xc_error(ctx, "%s requires name[count] declarations", name);
+        for (i = 0; i < count; ++i) {
+            char *part = xc_trim(parts[i]), *open = strchr(part, '['), *end;
+            uint64_t n;
+            ia_rot_alias *a;
+            size_t length;
+            if (!open || (end = strchr(open, ']')) == NULL || *xc_trim(end + 1)) return xc_error(ctx, "invalid rotating register declaration");
+            *open = 0; *end = 0; part = xc_trim(part); length = strlen(part);
+            if (!length || !(isalpha((unsigned char)*part) || *part == '_' || *part == '.')) return xc_error(ctx, "invalid rotating register name");
+            for (size_t j = 0; j < length; ++j)
+                if (!isalnum((unsigned char)part[j]) && part[j] != '_' && part[j] != '.') return xc_error(ctx, "invalid rotating register name");
+            if (!xc_eval(ctx, open + 1, &n)) return 0;
+            if (ctx->unresolved || !n || n > limit - used) return xc_error(ctx, "%s allocation exceeds rotating region of %u registers", name, limit);
+            for (a = (ia_rot_alias *)ctx->ia64_rot_aliases; a; a = a->next) if (!strcmp(a->name, part)) break;
+            if (a && a->kind != kind) return xc_error(ctx, "Attempt to redefine register set '%s'", part);
+            if (!a) {
+                a = (ia_rot_alias *)xx_mem_alloc(sizeof(*a) + length + 1);
+                if (!a) return xc_error(ctx, "out of memory");
+                memcpy(a->name, part, length + 1);
+                a->next = (ia_rot_alias *)ctx->ia64_rot_aliases;
+                ctx->ia64_rot_aliases = a;
+            }
+            a->kind = kind; a->base = base + used; a->count = (unsigned)n;
+            used += (unsigned)n;
+        }
+        return 1;
+    }
+    return -1;
 }
 static int ia_named_register(const char *text, unsigned kind, uint64_t *v)
 {
@@ -113,7 +243,6 @@ static int ia_value(xc_context *ctx, char *text, unsigned kind, const char *mnem
         }
     compact[n] = 0;
     if (kind >= 1 && kind <= 4) {
-        char prefix[2] = {"rfpb"[kind - 1], 0};
         if (kind == 1 && xc_equal(compact, "gp")) {
             *v = 1;
             return 1;
@@ -122,7 +251,7 @@ static int ia_value(xc_context *ctx, char *text, unsigned kind, const char *mnem
             *v = 12;
             return 1;
         }
-        return ia_register(compact, prefix, v);
+        return ia_source_register(ctx, compact, kind, v);
     }
     if (kind == CDISASM_IA64_OP_DAHR) return ia_register(compact, "dahr", v);
     if (kind == CDISASM_IA64_OP_AR || kind == CDISASM_IA64_OP_CR) return ia_named_register(compact, kind, v);
@@ -136,7 +265,7 @@ static int ia_value(xc_context *ctx, char *text, unsigned kind, const char *mnem
         size_t prefix = kind == CDISASM_IA64_OP_MEMORY ? 0 : strlen(indirect[kind - 19]);
         if (n < prefix + 4 || (prefix && !ia_prefix(compact, indirect[kind - 19])) || compact[prefix] != '[' || compact[n - 1] != ']') return 0;
         compact[n - 1] = 0;
-        return ia_register(compact + prefix + 1, "r", v);
+        return ia_source_register(ctx, compact + prefix + 1, CDISASM_IA64_OP_GR, v);
     }
     if (*compact == '@') {
         char *part = compact;
@@ -195,6 +324,7 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
     unsigned qp = 0, selected = 0, i, j;
     unsigned long long retained = 0, extension = 0;
     int count, destinations = -1;
+    xxasm_error register_error = {0};
     const cdisasm_ia64_form *forms = cdisasm_ia64_forms();
     if (strlen(source) >= sizeof(copy)) return 0;
     strcpy(copy, source);
@@ -204,7 +334,7 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         uint64_t p;
         if (!end) return 0;
         *end = 0;
-        if (!ia_register(xc_trim(text + 1), "p", &p) || p > 63) return 0;
+        if (!ia_source_register(ctx, xc_trim(text + 1), CDISASM_IA64_OP_PR, &p) || p > 63) return 0;
         qp = (unsigned)p;
         text = xc_trim(end + 1);
     }
@@ -267,9 +397,24 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         if (!(f->units & unit) || !xc_equal(name, alias ? alias->name : f->name) || inputs != (unsigned)count || (destinations >= 0 && (unsigned)destinations != dests) ||
             (destinations < 0 && dests && inputs > dests) || !(f->native_profile_mask & (1u << (ctx->processor & 0xffffu))))
             continue;
+        /* alloc's destination sees the NEW frame, including source aliases.
+         * SDM3 alloc pp3:16-17. Preserve i/l before canonicalizing sol. */
+        if (!alias && !strcmp(f->format, "M34") && inputs == 6) {
+            for (j = 2; j < 6; ++j)
+                if (!ia_value(&trial, parts[j], f->operand[j].kind, name, &input[j])) break;
+            if (j != 6 || (!trial.unresolved && (input[2] > 96 || input[3] > 96 || input[4] > 96 ||
+                input[2] + input[3] + input[4] > 96 || input[5] > input[2] + input[3] + input[4]))) continue;
+            trial.ia64_frame_known = !trial.unresolved;
+            trial.ia64_frame_pending = trial.unresolved;
+            trial.ia64_inputs = (uint8_t)input[2]; trial.ia64_locals = (uint8_t)input[3];
+            trial.ia64_outputs = (uint8_t)input[4]; trial.ia64_rotating = (uint8_t)input[5];
+        }
         for (j = 0; j < inputs; ++j)
             if (!ia_value(&trial, parts[j], alias ? alias->input_kind[j] : f->operand[j].kind, name, &input[j])) break;
-        if (j != inputs) continue;
+        if (j != inputs) {
+            if (error.message[0]) register_error = error;
+            continue;
+        }
         if (alias && !trial.unresolved) {
             if (!cdisasm_ia64_alias_expand_values(alias->id, input, inputs, (uint8_t)qp, values, f->operand_count)) continue;
         } else if (alias) {
@@ -306,10 +451,39 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         out->qp = (uint8_t)qp;
         out->word = w | retained;
         out->extension = l | extension;
+        out->frame_known = (uint8_t)trial.ia64_frame_known;
+        out->frame_pending = (uint8_t)trial.ia64_frame_pending;
+        out->inputs = trial.ia64_inputs; out->locals = trial.ia64_locals;
+        out->outputs = trial.ia64_outputs; out->rotating = trial.ia64_rotating;
         memcpy(out->values, values, sizeof(values));
         return 1;
     }
+    if (register_error.message[0] && ctx->error) *ctx->error = register_error;
     return 0;
+}
+static void ia_source_frame(xc_context *ctx, const ia_encoding *e)
+{
+    if (strcmp(e->form->format, "M34")) return;
+    ctx->ia64_frame_known = e->frame_known != 0;
+    ctx->ia64_frame_pending = e->frame_pending != 0;
+    ctx->ia64_inputs = e->inputs; ctx->ia64_locals = e->locals;
+    ctx->ia64_outputs = e->outputs; ctx->ia64_rotating = e->rotating;
+}
+static int ia_check_source_frame(xc_context *ctx, const ia_encoding *e)
+{
+    cdisasm_ia64_frame frame = {0};
+    unsigned j;
+    if (!ctx->final || !ctx->ia64_frame_known || ctx->ia64_frame_check != 1) return 1;
+    frame.sof = (uint32_t)ctx->ia64_inputs + ctx->ia64_locals + ctx->ia64_outputs;
+    frame.sol = (uint32_t)ctx->ia64_inputs + ctx->ia64_locals;
+    frame.sor = ctx->ia64_rotating;
+    if (cdisasm_ia64_frame_validate(&frame)) return xc_error(ctx, "invalid IA-64 declared frame in strict mode");
+    for (j = 0; j < e->form->operand_count; ++j) {
+        cdisasm_ia64_register_state reg;
+        if (cdisasm_ia64_frame_map_register(&frame, e->form->operand[j].kind, e->values[j], &reg) & CDISASM_IA64_STATE_OUT_OF_FRAME)
+            return xc_error(ctx, "IA-64 stacked register r%u is out of frame (sof=%u)", (unsigned)e->values[j], frame.sof);
+    }
+    return 1;
 }
 static unsigned ia_unit_index(unsigned unit)
 {
@@ -399,6 +573,8 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
         if (k < choice->count && choice->slot[k] == slot) {
             ctx->line = items[k].line->number;
             if (!ia_encode(ctx, items[k].line->body, unit, e)) return xc_error(ctx, "invalid IA-64 operands or unavailable form: %s", items[k].line->body);
+            ia_source_frame(ctx, e);
+            if (!ia_check_source_frame(ctx, e)) return 0;
             ++k;
         } else if (!ia_nop(ctx, unit, e)) return xc_error(ctx, "cannot encode IA-64 padding nop");
         if (!cdisasm_ia64_check_placement(e->form->id, (uint8_t)choice->template_value, (uint8_t)slot, (uint8_t)ctx->ia64_previous_stop, e->qp))
@@ -433,12 +609,17 @@ static int ia_prepare(xc_context *ctx, ia_item *item)
 {
     unsigned i, found = 0;
     xc_context probe = *ctx;
+    xxasm_error error = {0}, saved = {0};
+    probe.error = &error;
     probe.ia64_layout_probe = true;
     ctx->line = item->line->number;
+    probe.line = ctx->line;
     for (i = 0; i < 6; ++i) {
         memset(&item->unit[i], 0, sizeof(item->unit[i]));
         if (i != 4 && ia_encode(&probe, item->line->body, 1u << i, &item->unit[i])) found = 1;
+        if (error.message[0]) saved = error;
     }
+    if (!found && saved.message[0]) return xc_error(ctx, "%s", saved.message);
     return found ? 1 : xc_error(ctx, "invalid IA-64 mnemonic, operands or profile: %s", item->line->body);
 }
 /* A bounded six-instruction lookahead minimizes bundle count, padding, then
@@ -492,6 +673,7 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
     ia_choice choice;
     int explicit_bundle = !strcmp(lines[0].body, "{");
     const char *template_name = NULL;
+    xc_context scan = *ctx;
     memset(items, 0, sizeof(items));
     if (explicit_bundle) {
         pos = 1;
@@ -520,7 +702,11 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
         if (n == IA_WINDOW) break;
         items[n].line = line;
         items[n].end = pos + 1;
-        if (!ia_prepare(ctx, &items[n])) return 0;
+        if (!ia_prepare(&scan, &items[n])) return 0;
+        for (i = 0; i < 6; ++i) if (items[n].unit[i].form) {
+            ia_source_frame(&scan, &items[n].unit[i]);
+            break;
+        }
         ++n;
         ++pos;
     }
@@ -566,6 +752,12 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
     return ia_emit_bundle(ctx, items, &choice);
 }
 #else
+void xc_ia64_reset(xc_context *ctx) { (void)ctx; }
+int xc_ia64_directive(xc_context *ctx, const char *name, char *text)
+{
+    (void)ctx; (void)name; (void)text;
+    return -1;
+}
 int xc_ia64_processor_valid(xc_context *ctx)
 {
     return xc_error(ctx, "IA-64 backend is disabled");

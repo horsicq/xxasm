@@ -233,7 +233,10 @@ if(XXASM_ENABLE_IA64)
             #endif
             int main(void) {
                 uint64_t v[6]={0},w=0,l=0;
+                cdisasm_ia64_frame frame={0}; cdisasm_ia64_register_state reg={0};
                 return !cdisasm_ia64_forms() + !cdisasm_ia64_aliases()
+                    + cdisasm_ia64_frame_validate(&frame)
+                    + cdisasm_ia64_frame_map_register(&frame,CDISASM_IA64_OP_GR,0,&reg)
                     + !cdisasm_ia64_symbols()
                     + cdisasm_ia64_alias_expand_values(1,v,2,0,v,3)
                     + cdisasm_ia64_form_encode(1,v,1,0,&w,&l)

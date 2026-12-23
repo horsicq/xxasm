@@ -1203,6 +1203,7 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X;
     ctx->ia64_previous_stop = true;
+    xc_ia64_reset(ctx);
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->m68k_features_remove = 0;
@@ -1295,6 +1296,7 @@ static int xc_processor(xc_context *ctx, char *text)
             ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
         ctx->ia64_previous_stop = true;
+    xc_ia64_reset(ctx);
         ctx->mips_last_flags = 0;
         ctx->mips_family_add = ctx->mips_family_remove = 0;
     }
@@ -1511,6 +1513,10 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     }
     if (word[0] == '.' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MOS65XX) {
         int handled = xc_mos65xx_directive(ctx, word, text);
+        if (handled >= 0) return handled;
+    }
+    if (word[0] == '.' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64) {
+        int handled = xc_ia64_directive(ctx, word, text);
         if (handled >= 0) return handled;
     }
     if (word[0] == '.') {
@@ -1890,6 +1896,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->big_endian = (program->options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx->ppc_vle = (program->options.flags & XXASM_FLAG_PPC_VLE) != 0;
     ctx->ia64_previous_stop = true;
+    xc_ia64_reset(ctx);
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->mips_noat = false;
@@ -1995,13 +2002,18 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     ctx.big_endian = (program.options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx.ppc_vle = (program.options.flags & XXASM_FLAG_PPC_VLE) != 0;
     ctx.mos65xx_state = (program.options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
+    ctx.ia64_default_frame_check = (program.options.flags & XXASM_FLAG_IA64_STRICT_FRAME) ? 1u :
+                                   (program.options.flags & XXASM_FLAG_IA64_NO_FRAME_CHECK) ? 2u : 0u;
+    ctx.ia64_frame_check = ctx.ia64_default_frame_check;
     ctx.default_undocumented = (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED) == 0;
     ctx.undocumented = ctx.default_undocumented;
     ctx.z80_intel_syntax = (program.options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
-    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX | XXASM_FLAG_UNDOCUMENTED | XXASM_FLAG_NO_UNDOCUMENTED))
+    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX | XXASM_FLAG_UNDOCUMENTED | XXASM_FLAG_NO_UNDOCUMENTED | XXASM_FLAG_IA64_STRICT_FRAME | XXASM_FLAG_IA64_NO_FRAME_CHECK))
         return xc_error(&ctx, "unknown or unavailable architecture option flags");
     if ((program.options.flags & XXASM_FLAG_UNDOCUMENTED) && (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED))
         return xc_error(&ctx, "conflicting undocumented opcode options");
+    if ((program.options.flags & XXASM_FLAG_IA64_STRICT_FRAME) && (program.options.flags & XXASM_FLAG_IA64_NO_FRAME_CHECK))
+        return xc_error(&ctx, "conflicting IA-64 frame-check options");
     if (!source || !result) return xc_error(&ctx, "source and result are required");
     if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
     if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
@@ -2037,6 +2049,7 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     program.output = NULL;
     ok = 1;
 done:
+    xc_ia64_reset(&ctx);
     xc_mips_release(&ctx);
     xc_program_free(&program);
     return ok;

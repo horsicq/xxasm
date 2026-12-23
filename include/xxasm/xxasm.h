@@ -45,6 +45,12 @@ typedef enum xxasm_encoding {
  * Set NO_UNDOCUMENTED to disable catalog-gated forms. The two flags conflict. */
 #define XXASM_FLAG_UNDOCUMENTED UINT32_C(64)
 #define XXASM_FLAG_NO_UNDOCUMENTED UINT32_C(128)
+/* IA-64 defaults to GNU source-frame alias checks; numeric registers retain
+ * their stateless encoding behavior. STRICT also checks numeric stacked GRs
+ * after alloc/.regstk. NO_FRAME_CHECK suppresses frame-bound diagnostics.
+ * These flags conflict. They do not change xxasm_options' ABI. */
+#define XXASM_FLAG_IA64_STRICT_FRAME UINT32_C(256)
+#define XXASM_FLAG_IA64_NO_FRAME_CHECK UINT32_C(512)
 #define XXASM_FLAG_PPC_VLE UINT32_C(2)    /* PPC VLE instruction mode; instructions are always BE, data follows BIG_ENDIAN. */
 
 typedef struct xxasm_options {

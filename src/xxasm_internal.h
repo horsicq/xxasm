@@ -36,6 +36,11 @@ struct xc_context {
     uint32_t mips_last_flags;    /* Flags of the previous MIPS instruction (delay slots). */
     bool ia64_previous_stop;
     bool ia64_layout_probe;
+    bool ia64_frame_known;
+    bool ia64_frame_pending;
+    uint8_t ia64_inputs, ia64_locals, ia64_outputs, ia64_rotating;
+    uint8_t ia64_frame_check, ia64_default_frame_check; /* 0 GNU, 1 strict, 2 off */
+    void *ia64_rot_aliases;      /* Source aliases, owned by this assembly. */
     size_t previous_size;        /* Bytes this source line produced in the previous pass. */
     void *mips_cache;            /* Per-assembly MIPS form probe cache (xc_mips_release). */
     uint64_t mips_family_add;    /* `family` directive: cdisasm family IDs (bit id-1). */
@@ -82,6 +87,8 @@ int xc_encode_vbpcode(xc_context *ctx, const char *name, char *text, uint8_t **b
 int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value);
 int xc_ia64_processor_valid(xc_context *ctx);
 int xc_ia64_is_code(const char *text);
+void xc_ia64_reset(xc_context *ctx);
+int xc_ia64_directive(xc_context *ctx, const char *name, char *text);
 int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used);
 int xc_append(xc_context *ctx, const void *bytes, size_t size);
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value);
