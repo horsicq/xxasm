@@ -234,7 +234,10 @@ if(XXASM_ENABLE_IA64)
             int main(void) {
                 uint64_t v[6]={0},w=0,l=0;
                 cdisasm_ia64_frame frame={0}; cdisasm_ia64_register_state reg={0};
+                cdisasm_ia64_dependency_report report={0};
                 return !cdisasm_ia64_forms() + !cdisasm_ia64_aliases()
+                    + cdisasm_ia64_analyze_dependencies(0,0,0,0,0,&report)
+                    + !cdisasm_ia64_dependency_resource_name(1)
                     + cdisasm_ia64_frame_validate(&frame)
                     + cdisasm_ia64_frame_map_register(&frame,CDISASM_IA64_OP_GR,0,&reg)
                     + !cdisasm_ia64_symbols()

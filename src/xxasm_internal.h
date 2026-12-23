@@ -35,6 +35,11 @@ struct xc_context {
     bool big_endian;             /* MIPS/PPC byte order for instructions and data. */
     uint32_t mips_last_flags;    /* Flags of the previous MIPS instruction (delay slots). */
     bool ia64_previous_stop;
+    bool ia64_explicit;
+    bool ia64_dependency_error;
+    void *ia64_dependencies; /* Per-pass decoded sequence and source map. */
+    xxasm_diagnostic_callback diagnostic;
+    void *diagnostic_user;
     bool ia64_layout_probe;
     bool ia64_frame_known;
     bool ia64_frame_pending;
@@ -90,6 +95,7 @@ int xc_ia64_is_code(const char *text);
 void xc_ia64_reset(xc_context *ctx);
 int xc_ia64_directive(xc_context *ctx, const char *name, char *text);
 int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used);
+int xc_ia64_patch_stop(xc_context *ctx);
 int xc_append(xc_context *ctx, const void *bytes, size_t size);
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value);
 int xc_error(xc_context *ctx, const char *format, ...);

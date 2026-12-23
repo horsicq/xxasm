@@ -51,6 +51,9 @@ typedef enum xxasm_encoding {
  * These flags conflict. They do not change xxasm_options' ABI. */
 #define XXASM_FLAG_IA64_STRICT_FRAME UINT32_C(256)
 #define XXASM_FLAG_IA64_NO_FRAME_CHECK UINT32_C(512)
+/* Promote IA-64 explicit dependency diagnostics (definite or possible) to
+ * errors. Automatic packing still inserts stops for supported dependencies. */
+#define XXASM_FLAG_IA64_DEPENDENCY_ERROR UINT32_C(1024)
 #define XXASM_FLAG_PPC_VLE UINT32_C(2)    /* PPC VLE instruction mode; instructions are always BE, data follows BIG_ENDIAN. */
 
 typedef struct xxasm_options {
@@ -75,6 +78,16 @@ typedef struct xxasm_error {
     char message[256];
 } xxasm_error;
 
+#define XXASM_DIAGNOSTIC_WARNING 1u
+#define XXASM_DIAGNOSTIC_ERROR 2u
+typedef struct xxasm_diagnostic {
+    size_t line, related_line; /* One-based consumer/producer source lines. */
+    uint32_t resource_id, resource_index; /* IA-64 public dependency resource. */
+    uint8_t severity, kind, confidence; /* CDISASM_IA64_DEP_* when applicable. */
+    char message[256];
+} xxasm_diagnostic;
+typedef void (*xxasm_diagnostic_callback)(const xxasm_diagnostic *diagnostic, void *user);
+
 /* Defaults to x86-32 when built, then ARM A32, then the first enabled profile.
  * Origin is zero and encodings are shortest. */
 XXASM_API void xxasm_options_init(xxasm_options *options);
@@ -82,8 +95,15 @@ XXASM_API void xxasm_options_init(xxasm_options *options);
  * Source is NUL-terminated. No external symbols, relocations or executable header.
  * Calls have independent state and can run concurrently. */
 XXASM_API int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error);
+/* Additive diagnostic sink. Called once per supported dependency violation
+ * during final emission; error remains empty on successful assembly. Passing
+ * NULL suppresses warnings, as the original entry points do. No global sink. */
+XXASM_API int xxasm_assemble_with_diagnostics(const char *source, const xxasm_options *options, xxasm_result *result,
+                                             xxasm_error *error, xxasm_diagnostic_callback callback, void *user);
 /* Reads source from the current cursor; borrows and does not close the device. */
 XXASM_API int xxasm_assemble_io(xx_io_device *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error);
+XXASM_API int xxasm_assemble_io_with_diagnostics(xx_io_device *source, const xxasm_options *options, xxasm_result *result,
+                                                xxasm_error *error, xxasm_diagnostic_callback callback, void *user);
 XXASM_API int xxasm_result_write(const xxasm_result *result, xx_io_device *output, xxasm_error *error);
 XXASM_API void xxasm_result_free(xxasm_result *result);
 XXASM_API const char *xxasm_version_string(void);

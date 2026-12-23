@@ -16,10 +16,11 @@ static void usage(void)
          "  --undocumented         Enable supported undocumented opcodes (default)\n"
          "  --no-undocumented      Disable catalog-gated undocumented opcodes\n"
          "  --encoding shortest|longest\n"
+         "  --ia64-dependency-error Treat explicit IA-64 dependencies as errors\n"
          "  --hex                  Print hexadecimal bytes to stdout\n"
          "  --version              Print version\n"
          "Source directives can override processor, origin and encoding.");
-    if (xxasm_has_ia64()) puts("IA-64: explicit bundles or automatic packing; write ;; for stops.");
+    if (xxasm_has_ia64()) puts("IA-64: .explicit warns about dependencies; .auto inserts supported stops.");
 }
 
 static int processor(const char *name, xxasm_options *options)
@@ -35,6 +36,12 @@ static void list_processors(void)
         if (description) printf("  %-18s %s\n", name, description);
 }
 
+static void diagnostic(const xxasm_diagnostic *message, void *user)
+{
+    fprintf(stderr, "%s:%zu: %s: %s\n", (const char *)user, message->line,
+            message->severity == XXASM_DIAGNOSTIC_ERROR ? "error" : "warning", message->message);
+}
+
 int main(int argc, char **argv)
 {
     xxasm_options options;
@@ -48,6 +55,7 @@ int main(int argc, char **argv)
         const char *arg = argv[index];
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) { usage(); return 0; }
         if (!strcmp(arg, "--version")) { puts(xxasm_version_string()); return 0; }
+        if (!strcmp(arg, "--ia64-dependency-error")) { options.flags |= XXASM_FLAG_IA64_DEPENDENCY_ERROR; continue; }
         if (!strcmp(arg, "--hex")) { hex = 1; continue; }
         if (!strcmp(arg, "--undocumented")) { options.flags &= ~XXASM_FLAG_NO_UNDOCUMENTED; continue; }
         if (!strcmp(arg, "--no-undocumented")) { options.flags |= XXASM_FLAG_NO_UNDOCUMENTED; continue; }
@@ -78,7 +86,7 @@ int main(int argc, char **argv)
     if (!input_name || (!output_name && !hex)) goto arguments;
     input = xx_io_file_open(input_name, "rb");
     if (!input) { fprintf(stderr, "Cannot open input: %s\n", input_name); return 1; }
-    ok = xxasm_assemble_io(input, &options, &result, &error);
+    ok = xxasm_assemble_io_with_diagnostics(input, &options, &result, &error, diagnostic, (void *)input_name);
     close_ok = xx_io_close(input) == 0;
     if (!ok) {
         fprintf(stderr, "%s:%zu: %s\n", input_name, error.line, error.message);

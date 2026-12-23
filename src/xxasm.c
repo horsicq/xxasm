@@ -1296,7 +1296,7 @@ static int xc_processor(xc_context *ctx, char *text)
             ctx->processor == (CDISASM_CPU_GROUP_PPC | 27u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 34u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 35u) ||
                        ctx->processor == (CDISASM_CPU_GROUP_PPC | 44u) || ctx->processor == (CDISASM_CPU_GROUP_PPC | 45u);
         ctx->ia64_previous_stop = true;
-    xc_ia64_reset(ctx);
+        xc_ia64_reset(ctx);
         ctx->mips_last_flags = 0;
         ctx->mips_family_add = ctx->mips_family_remove = 0;
     }
@@ -1869,6 +1869,14 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     return xc_error(ctx, "processor backend is disabled");
 }
 
+int xc_ia64_patch_stop(xc_context *ctx)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    if (program->offset < 16) return xc_error(ctx, "missing preceding IA-64 bundle");
+    if (ctx->final) program->output[program->offset - 16] |= 1u;
+    return 1;
+}
+
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value)
 {
     xc_program *program = (xc_program *)ctx->user;
@@ -1978,7 +1986,8 @@ void xxasm_options_init(xxasm_options *options)
     options->max_output_size = XC_DEFAULT_LIMIT;
 }
 
-int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+int xxasm_assemble_with_diagnostics(const char *source, const xxasm_options *options, xxasm_result *result,
+                                   xxasm_error *error, xxasm_diagnostic_callback callback, void *user)
 {
     xc_program program;
     xc_context ctx;
@@ -1990,6 +1999,8 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     if (error) memset(error, 0, sizeof(*error));
     if (result) memset(result, 0, sizeof(*result));
     ctx.error = error;
+    ctx.diagnostic = callback;
+    ctx.diagnostic_user = user;
     ctx.evaluate = xc_evaluate;
     ctx.user = &program;
     xxasm_options_init(&program.options);
@@ -2005,15 +2016,23 @@ int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_resul
     ctx.ia64_default_frame_check = (program.options.flags & XXASM_FLAG_IA64_STRICT_FRAME) ? 1u :
                                    (program.options.flags & XXASM_FLAG_IA64_NO_FRAME_CHECK) ? 2u : 0u;
     ctx.ia64_frame_check = ctx.ia64_default_frame_check;
+    ctx.ia64_dependency_error = (program.options.flags & XXASM_FLAG_IA64_DEPENDENCY_ERROR) != 0;
     ctx.default_undocumented = (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED) == 0;
     ctx.undocumented = ctx.default_undocumented;
     ctx.z80_intel_syntax = (program.options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
-    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX | XXASM_FLAG_UNDOCUMENTED | XXASM_FLAG_NO_UNDOCUMENTED | XXASM_FLAG_IA64_STRICT_FRAME | XXASM_FLAG_IA64_NO_FRAME_CHECK))
+    if (program.options.flags & ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK | XXASM_FLAG_Z80_INTEL_SYNTAX |
+                                  XXASM_FLAG_UNDOCUMENTED | XXASM_FLAG_NO_UNDOCUMENTED | XXASM_FLAG_IA64_STRICT_FRAME | XXASM_FLAG_IA64_NO_FRAME_CHECK | XXASM_FLAG_IA64_DEPENDENCY_ERROR))
         return xc_error(&ctx, "unknown or unavailable architecture option flags");
     if ((program.options.flags & XXASM_FLAG_UNDOCUMENTED) && (program.options.flags & XXASM_FLAG_NO_UNDOCUMENTED))
         return xc_error(&ctx, "conflicting undocumented opcode options");
     if ((program.options.flags & XXASM_FLAG_IA64_STRICT_FRAME) && (program.options.flags & XXASM_FLAG_IA64_NO_FRAME_CHECK))
         return xc_error(&ctx, "conflicting IA-64 frame-check options");
+    if ((program.options.flags & (XXASM_FLAG_IA64_STRICT_FRAME | XXASM_FLAG_IA64_NO_FRAME_CHECK)) &&
+        CDISASM_CPU_GROUP_OF(program.options.processor) != CDISASM_CPU_GROUP_IA64)
+        return xc_error(&ctx, "IA-64 frame-check flags require an IA-64 processor");
+    if ((program.options.flags & XXASM_FLAG_IA64_DEPENDENCY_ERROR) &&
+        CDISASM_CPU_GROUP_OF(program.options.processor) != CDISASM_CPU_GROUP_IA64)
+        return xc_error(&ctx, "IA-64 dependency flag requires an IA-64 processor");
     if (!source || !result) return xc_error(&ctx, "source and result are required");
     if (strlen(source) > XC_SOURCE_LIMIT) return xc_error(&ctx, "source exceeds 16 MiB limit");
     if (program.options.encoding != XXASM_ENCODING_SHORTEST && program.options.encoding != XXASM_ENCODING_LONGEST) return xc_error(&ctx, "invalid encoding policy");
@@ -2055,7 +2074,13 @@ done:
     return ok;
 }
 
-int xxasm_assemble_io(xx_io_device *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+int xxasm_assemble(const char *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+{
+    return xxasm_assemble_with_diagnostics(source, options, result, error, NULL, NULL);
+}
+
+int xxasm_assemble_io_with_diagnostics(xx_io_device *source, const xxasm_options *options, xxasm_result *result,
+                                      xxasm_error *error, xxasm_diagnostic_callback callback, void *user)
 {
     size_t size = 0, capacity = 4096;
     char *text;
@@ -2104,9 +2129,14 @@ int xxasm_assemble_io(xx_io_device *source, const xxasm_options *options, xxasm_
         size += (size_t)received;
     }
     text[size] = 0;
-    ok = xxasm_assemble(text, options, result, error);
+    ok = xxasm_assemble_with_diagnostics(text, options, result, error, callback, user);
     xx_mem_free(text);
     return ok;
+}
+
+int xxasm_assemble_io(xx_io_device *source, const xxasm_options *options, xxasm_result *result, xxasm_error *error)
+{
+    return xxasm_assemble_io_with_diagnostics(source, options, result, error, NULL, NULL);
 }
 
 int xxasm_result_write(const xxasm_result *result, xx_io_device *output, xxasm_error *error)
@@ -2203,7 +2233,7 @@ int xxasm_options_set_processor(xxasm_options *options, const char *name)
     options->revision = ctx.revision;
     options->variant = ctx.variant;
     options->flags &= ~(XXASM_FLAG_BIG_ENDIAN | XXASM_FLAG_PPC_VLE | XXASM_FLAG_MOS65XX_STATE_MASK |
-                        XXASM_FLAG_Z80_INTEL_SYNTAX);
+                        XXASM_FLAG_Z80_INTEL_SYNTAX | XXASM_FLAG_IA64_STRICT_FRAME | XXASM_FLAG_IA64_NO_FRAME_CHECK);
     if (ctx.big_endian) options->flags |= XXASM_FLAG_BIG_ENDIAN;
     if (ctx.ppc_vle) options->flags |= XXASM_FLAG_PPC_VLE;
     return 1;

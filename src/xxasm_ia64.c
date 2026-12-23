@@ -28,6 +28,12 @@ typedef struct ia_item {
     unsigned stop;
     ia_encoding unit[6];
 } ia_item;
+typedef struct ia_dependency_state {
+    cdisasm_ia64_bundle *bundles;
+    size_t (*lines)[3];
+    size_t count, capacity;
+    int last_automatic;
+} ia_dependency_state;
 typedef struct ia_choice {
     unsigned template_value, count, padding, slot[3], item[3];
 } ia_choice;
@@ -48,7 +54,7 @@ int xc_ia64_is_code(const char *s)
 {
     static const char *directives[] = {"processor", "cpu",   "org",    "encoding", "align", "db",      "dw",     "dd",    "dq",    ".byte",    ".word",
                                        ".long",     ".quad", ".align", ".p2align", ".text", ".global", ".globl", ".type", ".size", ".section",
-                                       ".regstk", ".rotr", ".rotf", ".rotp", ".proc", ".endp", ".framecheck", NULL};
+                                       ".regstk", ".rotr", ".rotf", ".rotp", ".proc", ".endp", ".framecheck", ".explicit", ".auto", NULL};
     unsigned i;
     if (!*s) return 0;
     for (i = 0; directives[i]; ++i) {
@@ -86,6 +92,14 @@ void xc_ia64_reset(xc_context *ctx)
         alias = next;
     }
     ctx->ia64_rot_aliases = NULL;
+    if (ctx->ia64_dependencies) {
+        ia_dependency_state *state = (ia_dependency_state *)ctx->ia64_dependencies;
+        xx_mem_free(state->bundles);
+        xx_mem_free(state->lines);
+        xx_mem_free(state);
+        ctx->ia64_dependencies = NULL;
+    }
+    ctx->ia64_explicit = false;
     ctx->ia64_frame_known = false;
     ctx->ia64_frame_pending = false;
     ctx->ia64_inputs = ctx->ia64_locals = ctx->ia64_outputs = ctx->ia64_rotating = 0;
@@ -134,6 +148,11 @@ int xc_ia64_directive(xc_context *ctx, const char *name, char *text)
 {
     char *parts[240];
     int count, i;
+    if (xc_equal(name, ".explicit") || xc_equal(name, ".auto")) {
+        if (*text) return xc_error(ctx, "%s does not take operands", name);
+        ctx->ia64_explicit = xc_equal(name, ".explicit") != 0;
+        return 1;
+    }
     if (xc_equal(name, ".framecheck")) {
         if (xc_equal(text, "gnu")) ctx->ia64_frame_check = 0;
         else if (xc_equal(text, "strict")) ctx->ia64_frame_check = 1;
@@ -167,8 +186,7 @@ int xc_ia64_directive(xc_context *ctx, const char *name, char *text)
     if (xc_equal(name, ".rotr") || xc_equal(name, ".rotf") || xc_equal(name, ".rotp")) {
         unsigned kind = xc_equal(name, ".rotr") ? CDISASM_IA64_OP_GR : xc_equal(name, ".rotf") ? CDISASM_IA64_OP_FR : CDISASM_IA64_OP_PR;
         unsigned used = 0, base = kind == CDISASM_IA64_OP_PR ? 16 : 32;
-        unsigned limit = kind == CDISASM_IA64_OP_GR ? ctx->ia64_rotating : kind == CDISASM_IA64_OP_FR ? 96 : 48;
-        if (kind == CDISASM_IA64_OP_GR && !ctx->ia64_frame_known) return xc_error(ctx, "No current frame for .rotr");
+        unsigned limit = kind == CDISASM_IA64_OP_GR ? (ctx->ia64_frame_known ? ctx->ia64_rotating : 0) : kind == CDISASM_IA64_OP_FR ? 96 : 48;
         count = xc_split(text, parts, 240);
         if (count <= 0) return xc_error(ctx, "%s requires name[count] declarations", name);
         for (i = 0; i < count; ++i) {
@@ -182,7 +200,10 @@ int xc_ia64_directive(xc_context *ctx, const char *name, char *text)
             for (size_t j = 0; j < length; ++j)
                 if (!isalnum((unsigned char)part[j]) && part[j] != '_' && part[j] != '.') return xc_error(ctx, "invalid rotating register name");
             if (!xc_eval(ctx, open + 1, &n)) return 0;
-            if (ctx->unresolved || !n || n > limit - used) return xc_error(ctx, "%s allocation exceeds rotating region of %u registers", name, limit);
+            if (ctx->unresolved) return xc_error(ctx, "%s requires a known register count", name);
+            if (!n) return xc_error(ctx, "Number of elements must be positive");
+            if (n > limit - used) return xc_error(ctx, "Used more than the %s %u rotating registers",
+                                                kind == CDISASM_IA64_OP_GR ? "declared" : "available", limit);
             for (a = (ia_rot_alias *)ctx->ia64_rot_aliases; a; a = a->next) if (!strcmp(a->name, part)) break;
             if (a && a->kind != kind) return xc_error(ctx, "Attempt to redefine register set '%s'", part);
             if (!a) {
@@ -412,7 +433,11 @@ static int ia_encode(xc_context *ctx, const char *source, unsigned unit, ia_enco
         for (j = 0; j < inputs; ++j)
             if (!ia_value(&trial, parts[j], alias ? alias->input_kind[j] : f->operand[j].kind, name, &input[j])) break;
         if (j != inputs) {
-            if (error.message[0]) register_error = error;
+            /* Prefer the diagnostic from a recognized register spelling over
+             * alternative immediate/label recipes tried later. */
+            if (error.message[0] && (!register_error.message[0] ||
+                (!strncmp(error.message, "No current frame", 16) || !strncmp(error.message, "Register number out of range", 28) ||
+                 !strncmp(error.message, "Index out of range", 18)))) register_error = error;
             continue;
         }
         if (alias && !trial.unresolved) {
@@ -501,7 +526,8 @@ static void ia_pack(uint8_t *bytes, unsigned bit, unsigned width, uint64_t value
         if ((value >> i) & 1u) bytes[(bit + i) / 8] |= (uint8_t)(1u << ((bit + i) % 8));
 }
 /* Enumerate placements preserving order. Stops can cross padding only between
- * the same user operations. No stop is admitted without a written request. */
+ * the same user operations. Automatic dependency analysis adds stop requests
+ * before entering this unchanged placement search. */
 static int ia_candidate(xc_context *ctx, ia_item *items, unsigned n, unsigned t, unsigned pattern, ia_choice *choice)
 {
     const cdisasm_ia64_template *tp = &cdisasm_ia64_templates()[t];
@@ -554,13 +580,13 @@ static int ia_nop(xc_context *ctx, unsigned unit, ia_encoding *out)
     snprintf(text, sizeof(text), "%s 0", name);
     return ia_encode(ctx, text, unit, out);
 }
-static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choice)
+static int ia_build_bundle(xc_context *ctx, ia_item *items, const ia_choice *choice,
+                           uint8_t bytes[16], cdisasm_ia64_bundle *decoded)
 {
-    uint8_t bytes[16] = {0};
+    memset(bytes, 0, 16);
     ia_encoding expected[3];
     unsigned slots[3], logical = 0, slot, k = 0;
     const cdisasm_ia64_template *tp = &cdisasm_ia64_templates()[choice->template_value];
-    cdisasm_ia64_bundle decoded;
     if (ctx->pc & 15u) return xc_error(ctx, "IA-64 bundle address must be aligned to 16 bytes");
     ia_pack(bytes, 0, 5, choice->template_value);
     for (slot = 0; slot < 3; ++slot) {
@@ -584,14 +610,14 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
         if (end != slot) ia_pack(bytes, 46, 41, e->extension);
         slot = end;
     }
+    if (cdisasm_ia64_decode_bundle(ctx->processor, 64, bytes, 16, ctx->pc, NULL, decoded) != 16 || decoded->template_value != choice->template_value ||
+        decoded->stop_mask != tp->stop_mask || decoded->logical_count != logical)
+        return xc_error(ctx, "IA-64 bundle failed decode-back verification");
     if (ctx->final) {
         unsigned i, j;
-        if (cdisasm_ia64_decode_bundle(ctx->processor, 64, bytes, 16, ctx->pc, NULL, &decoded) != 16 || decoded.template_value != choice->template_value ||
-            decoded.stop_mask != tp->stop_mask || decoded.logical_count != logical)
-            return xc_error(ctx, "IA-64 bundle failed decode-back verification");
         for (i = 0; i < logical; ++i) {
             const ia_encoding *e = &expected[i];
-            const cdisasm_ia64_instruction *d = &decoded.instruction[i];
+            const cdisasm_ia64_instruction *d = &decoded->instruction[i];
             if (d->form_id != e->form->id || d->qp != e->qp || d->word != e->word || d->extension != e->extension || d->slot_index != slots[i] ||
                 d->operand_count != e->form->operand_count)
                 return xc_error(ctx, "IA-64 slot identity failed decode-back verification");
@@ -602,9 +628,147 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
                     return xc_error(ctx, "IA-64 typed operand failed decode-back verification");
         }
     }
-    ctx->ia64_previous_stop = (tp->stop_mask & 4u) != 0;
-    return xc_append(ctx, bytes, 16);
+    return 1;
 }
+
+/* The decoder owns the dependency rules. This source map and retained decoded
+ * path let the assembler reuse its predicate relationships across bundles and
+ * stops. Only new pairs are diagnosed during the final assembly pass. */
+static ia_dependency_state *ia_dependency_state_get(xc_context *ctx)
+{
+    ia_dependency_state *state = (ia_dependency_state *)ctx->ia64_dependencies;
+    if (!state) {
+        state = (ia_dependency_state *)xx_mem_alloc(sizeof(*state));
+        if (!state) { xc_error(ctx, "out of memory"); return NULL; }
+        memset(state, 0, sizeof(*state));
+        ctx->ia64_dependencies = state;
+    }
+    if (state->count && state->bundles[state->count - 1].address + 16 != ctx->pc) {
+        state->count = 0;
+        state->last_automatic = 0;
+    }
+    if (state->count == state->capacity) {
+        size_t capacity = state->capacity ? state->capacity * 2 : 16;
+        cdisasm_ia64_bundle *bundles;
+        size_t (*lines)[3];
+        if (capacity > SIZE_MAX / sizeof(*bundles) || capacity > SIZE_MAX / sizeof(*lines)) {
+            xc_error(ctx, "IA-64 dependency sequence is too large"); return NULL;
+        }
+        bundles = (cdisasm_ia64_bundle *)xx_mem_realloc(state->bundles, capacity * sizeof(*bundles));
+        if (!bundles) { xc_error(ctx, "out of memory"); return NULL; }
+        state->bundles = bundles;
+        lines = (size_t (*)[3])xx_mem_realloc(state->lines, capacity * sizeof(*lines));
+        if (!lines) { xc_error(ctx, "out of memory"); return NULL; }
+        state->lines = lines;
+        state->capacity = capacity;
+    }
+    return state;
+}
+
+typedef struct ia_dependency_scan {
+    xc_context *ctx;
+    ia_dependency_state *state;
+    size_t count;
+    unsigned first_slot;
+    int diagnose;
+} ia_dependency_scan;
+
+static void CDISASM_CALL ia_dependency_found(const cdisasm_ia64_dependency *dependency, void *user)
+{
+    ia_dependency_scan *scan = (ia_dependency_scan *)user;
+    xc_context *ctx = scan->ctx;
+    xxasm_diagnostic message;
+    const char *name;
+    if (dependency->second.bundle_index != scan->state->count) return;
+    ++scan->count;
+    if (dependency->second.slot < scan->first_slot) scan->first_slot = dependency->second.slot;
+    if (!scan->diagnose || !ctx->final) return;
+    memset(&message, 0, sizeof(message));
+    message.line = scan->state->lines[dependency->second.bundle_index][dependency->second.slot];
+    message.related_line = scan->state->lines[dependency->first.bundle_index][dependency->first.slot];
+    message.resource_id = dependency->resource_id;
+    message.resource_index = dependency->resource_index;
+    message.kind = dependency->kind;
+    message.confidence = dependency->confidence;
+    message.severity = ctx->ia64_dependency_error ? XXASM_DIAGNOSTIC_ERROR : XXASM_DIAGNOSTIC_WARNING;
+    name = cdisasm_ia64_dependency_resource_name(dependency->resource_id);
+    snprintf(message.message, sizeof(message.message), "IA-64 %s %s dependency on %s[%u] with line %zu (SDM%s p%s:%u)",
+             dependency->confidence == CDISASM_IA64_DEP_POSSIBLE ? "possible" : "definite",
+             dependency->kind == CDISASM_IA64_DEP_RAW ? "RAW" : dependency->kind == CDISASM_IA64_DEP_WAW ? "WAW" : "WAR",
+             name ? name : "resource", (unsigned)dependency->resource_index, message.related_line,
+             dependency->source_update ? "-U" : "3", dependency->source_update ? "" : "3", (unsigned)dependency->manual_page);
+    if (ctx->diagnostic) ctx->diagnostic(&message, ctx->diagnostic_user);
+    if (ctx->ia64_dependency_error && ctx->error && !ctx->error->message[0]) {
+        ctx->error->line = message.line;
+        snprintf(ctx->error->message, sizeof(ctx->error->message), "%s", message.message);
+    }
+}
+
+static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice *choice,
+                               const cdisasm_ia64_bundle *bundle, int diagnose,
+                               unsigned *first_slot)
+{
+    ia_dependency_state *state = ia_dependency_state_get(ctx);
+    cdisasm_ia64_dependency_report report;
+    ia_dependency_scan scan;
+    uint32_t issues;
+    unsigned i;
+    if (!state) return -1;
+    state->bundles[state->count] = *bundle;
+    memset(state->lines[state->count], 0, sizeof(*state->lines));
+    for (i = 0; i < choice->count; ++i) state->lines[state->count][choice->slot[i]] = items[i].line->number;
+    memset(&scan, 0, sizeof(scan));
+    scan.ctx = ctx; scan.state = state; scan.first_slot = 3; scan.diagnose = diagnose;
+    issues = cdisasm_ia64_analyze_dependencies(state->bundles, state->count + 1, NULL, ia_dependency_found, &scan, &report);
+    if (issues & (CDISASM_IA64_DEP_BAD_ARGUMENT | CDISASM_IA64_DEP_BAD_INSTRUCTION | CDISASM_IA64_DEP_NO_MEMORY)) {
+        xc_error(ctx, "IA-64 dependency analysis failed (0x%x)", (unsigned)issues); return -1;
+    }
+    /* INCOMPLETE is not a dependency-free certificate. The supported subset is
+     * documented; this encoder cannot establish execution-state legality. */
+    *first_slot = scan.first_slot;
+    return scan.count ? 1 : 0;
+}
+
+static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choice, int automatic)
+{
+    uint8_t bytes[16];
+    cdisasm_ia64_bundle decoded;
+    unsigned first_slot;
+    int dependencies;
+    ia_dependency_state *state;
+    if (!ia_build_bundle(ctx, items, choice, bytes, &decoded)) return 0;
+    dependencies = ia_dependency_check(ctx, items, choice, &decoded, !automatic, &first_slot);
+    if (dependencies < 0 || (dependencies && !automatic && ctx->final && ctx->ia64_dependency_error)) return 0;
+    if (!xc_append(ctx, bytes, 16)) return 0;
+    state = (ia_dependency_state *)ctx->ia64_dependencies;
+    ++state->count;
+    state->last_automatic = automatic;
+    ctx->ia64_previous_stop = (decoded.stop_mask & 4u) != 0;
+    return 1;
+}
+
+static int ia_stop_before(xc_context *ctx)
+{
+    ia_dependency_state *state = (ia_dependency_state *)ctx->ia64_dependencies;
+    if (state && state->count && state->last_automatic) {
+        cdisasm_ia64_bundle *previous = &state->bundles[state->count - 1];
+        if (!xc_ia64_patch_stop(ctx)) return 0;
+        previous->bytes[0] |= 1u;
+        previous->template_value |= 1u;
+        previous->stop_mask |= 4u;
+        previous->instruction[previous->logical_count - 1].stop_after = 1;
+        ctx->ia64_previous_stop = true;
+        return 1;
+    }
+    /* An explicit bundle is immutable. A padding-only bundle puts a stop
+     * between it and the following automatic operation without changing it. */
+    {
+        ia_choice padding = {0};
+        padding.template_value = 1;
+        return ia_emit_bundle(ctx, NULL, &padding, 1);
+    }
+}
+
 static int ia_prepare(xc_context *ctx, ia_item *item)
 {
     unsigned i, found = 0;
@@ -746,10 +910,28 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
         *used = pos;
     } else {
         if (!n) return xc_error(ctx, "expected IA-64 instruction");
-        if (ia_plan(ctx, items, n, &pads, &choice) >= 100) return xc_error(ctx, "IA-64 placement or required stop cannot be represented; write ;; explicitly");
+        for (;;) {
+            unsigned slot, k;
+            int dependencies;
+            uint8_t bytes[16];
+            cdisasm_ia64_bundle decoded;
+            xc_context probe;
+            if (ia_plan(ctx, items, n, &pads, &choice) >= 100)
+                return xc_error(ctx, "IA-64 placement or required stop cannot be represented; write ;; explicitly");
+            if (ctx->ia64_explicit) break;
+            probe = *ctx;
+            if (!ia_build_bundle(&probe, items, &choice, bytes, &decoded)) return 0;
+            dependencies = ia_dependency_check(ctx, items, &choice, &decoded, 0, &slot);
+            if (dependencies < 0) return 0;
+            if (!dependencies) break;
+            for (k = 0; k < choice.count && choice.slot[k] != slot; ++k) { }
+            if (k == choice.count) return xc_error(ctx, "IA-64 dependency unexpectedly involves padding");
+            if (k) items[k - 1].stop = 1;
+            else if (!ia_stop_before(ctx)) return 0;
+        }
         *used = items[choice.count - 1].end;
     }
-    return ia_emit_bundle(ctx, items, &choice);
+    return ia_emit_bundle(ctx, items, &choice, !explicit_bundle && !ctx->ia64_explicit);
 }
 #else
 void xc_ia64_reset(xc_context *ctx) { (void)ctx; }
