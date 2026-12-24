@@ -427,7 +427,10 @@ int xc_encode_hppa(xc_context *ctx, const char *word, const char *text)
     if (strlen(word) + strlen(text) + 2 >= sizeof(line)) return xc_error(ctx, "PA-RISC statement too long");
     {
         char joined[XH_TEXT];
-        snprintf(joined, sizeof(joined), "%s %s", word, text);
+        size_t w = strlen(word), l = strlen(text); /* w + l + 2 <= sizeof(line) == sizeof(joined), checked above */
+        memcpy(joined, word, w);
+        joined[w] = ' ';
+        memcpy(joined + w + 1, text, l + 1);
         xh_compact(line, sizeof(line), joined);
     }
     while (isalnum((unsigned char)word[n]) && n + 1 < sizeof(base)) {

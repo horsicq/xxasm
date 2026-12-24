@@ -79,6 +79,19 @@ Differences from cris-elf-as:
 
 ## Checks
 
+- cdisasm's decoder against objdump 2.47 (`cdisasm/tools/validation/
+  cris_objdump_diff.py`, every line: address, size, text): every opcode
+  word 8 times with random extension words, every opcode after 8 random
+  prefixes, every prefix opcode before 32 random words, every `bdap N,$sp`
+  and `bdap -1/-2/-4,R` before every `[$sp+]` opcode, 300,000 random
+  records; seed 11. `cris`: 3,459,040 records, 26,020,558 lines;
+  `cris:common_v10_v32`: 3,459,040 records, 25,836,158 lines; `crisv32`:
+  824,288 records, 6,535,017 lines (no prefixes). Records that differ: 3,
+  8,193 and 0, all `case N: -> target` lines objdump prints after an
+  earlier record it took for a switch dispatch, and all identical when the
+  record is disassembled alone; 0 unexplained. `tests/test_cris.c`
+  (cdisasm): 503 checks.
+
 - `tests/test_cris.c`: 174 checks: 137 encodings taken from cris-elf-as
   2.47 for the same text (v0_v10, common_v10_v32, v32, at 0x1000), the
   objdump spellings gas does not take (16-bit byte immediates, hex prefix
@@ -93,6 +106,24 @@ Differences from cris-elf-as:
   after a prefix, a 16-bit immediate prefix whose value fits the quick one,
   an 8- or 16-bit branch), 41 / 39 / 40 / 47 phantom immediates or `bug0x2a`
   counted apart, 0 gaps, 0 mismatches. The ctest runs 16 samples per form.
-- `cdisasm/tools/cris/as_xcheck.py`: see the cdisasm-side counts in
-  `~/.cache/cris-m32r-work/REPORT.md` (run with cris-elf-as 2.47, 20,000
-  random records per CPU and seed).
+- `cdisasm/tools/cris/as_xcheck.py`: the cdisasm text of the first
+  instruction of random records (every third one starting with a prefix on
+  v0..v10 / common), seeds 1-3, 20,000 records per CPU and seed, assembled by
+  xxasm and by cris-elf-as 2.47 (`objcopy -O binary`):
+  - `cris` (v0_v10): 18,463 / 18,320 / 18,431 texts; 18,084 / 17,950 /
+    18,042 byte-identical, 0 different; gas rejects 379 / 370 / 389
+    (16-bit byte/word immediates objdump prints, `bdap.w` values above
+    0x7fff, a prefix printed alone with a memory offset).
+  - `crisv32`: 18,098 / 18,148 / 18,056 texts; 18,014 / 18,069 / 17,969
+    identical, 0 different; gas rejects 84 / 79 / 87 (16-bit immediates of
+    byte/word forms).
+  - `criscommon`: 18,403 / 18,469 / 18,359 texts; 8,202 / 8,297 / 8,279
+    identical, 787 / 783 / 759 branches gas encodes with the v32 offset
+    base, 93 / 109 / 95 `$pc` sources gas encodes as `[$pc+]`, 0 different;
+    gas rejects 9,321 / 9,280 / 9,226 (no prefixes, `nop` and the other
+    words that differ between v10 and v32 in its common mode).
+  - xxasm itself: every text assembled; 676 / 696 / 704 (cris) and
+    665 / 676 / 672 (criscommon) to other bytes that print the same text
+    (the `[Rs]` field after a prefix, prefix size), 0 to a different text.
+  Skipped (nothing to encode): 1,531-1,944 texts per run (`??`, `bug0x2a`,
+  `case`, an immediate after a 2-byte form that does not read it).

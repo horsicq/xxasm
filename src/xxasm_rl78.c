@@ -11,7 +11,8 @@
  *
  * Syntax, as objdump prints it: "mov a, [hl+4]", "movw ax, es:!0x1234",
  * "btclr 0xffe20.3, $label", "br $!label", "call !!0x12345", "callt [0x84]",
- * "sel rb1". Branch operands ($, $!) are absolute targets. Processors
+ * "sel rb1". Branch operands ($, $!) are absolute targets; after the "$"
+ * marker, "$" is the location counter as elsewhere in xxasm ("bz $$+5"). Processors
  * rl78 / rl78-g10 / rl78-g13 accept what rl78-elf-as -mg13 / -mg10 accept;
  * rl78-g14 adds mulhu, mulh, divhu, divwu, machu, mach (CE FB nn). */
 #include "xxasm_internal.h"
@@ -225,7 +226,7 @@ static int xr_operand(xc_context *ctx, const cdisasm_rl78_form *form, const cdis
             xr_put16(ops + fo->offset, v);
             return 1;
         case CDISASM_RL78_OPK_ABS20:
-            if (p[0] != '!' || p[1] != '!' || !xr_range(ctx, p + 2, 0, 0xFFFFF, &v, st)) return 0;
+            if (p[0] != '!' || p[1] != '!' || !xr_range(ctx, p + 2, 0, 0xFFFFFF, &v, st)) return 0; /* objdump prints 24 bits */
             ops[fo->offset] = (uint8_t)v;
             ops[fo->offset + 1] = (uint8_t)(v >> 8);
             ops[fo->offset + 2] = (uint8_t)(v >> 16);

@@ -19,8 +19,11 @@
  * (spirv-as --preserve-numeric-ids). Numbers are decimal or 0x hex, with
  * an optional '-'. No module header is emitted: the output is the
  * instruction stream. Processor "spirv" writes little-endian words,
- * "spirv-be" big-endian ones (strings keep their byte order, as spirv-dis
- * reads them).
+ * "spirv-be" big-endian ones. Strings are packed as spirv-dis prints them:
+ * the first character in the low-order byte of the word. The exception is
+ * an OpExtInstImport name in a big-endian module: spirv-dis matches it in
+ * file byte order, so "spirv-be" writes it that way, and the name written
+ * is the real one (spirv-dis prints such a name garbled, "LSLGdts.054.").
  */
 #include "xxasm_internal.h"
 #if XXASM_USE_SPIRV
@@ -254,6 +257,7 @@ typedef struct spv_asm {
     size_t nw, capw;
     uint8_t *strword; /* 1 where w[i] holds string bytes */
     int big;
+    uint32_t opcode;
     uint32_t result; /* 0 = none */
     int result_used;
     uint32_t rtype;
@@ -584,6 +588,15 @@ static int put_id_tok(spv_asm *a, uint32_t *out)
     return put(a, id, 0);
 }
 
+/* Four string bytes as a word: the first character in the low-order byte,
+ * or (file_order, a big-endian OpExtInstImport name) in the first byte of
+ * the word in the file, where spirv-dis looks for the import name. */
+static uint32_t pack4(const uint8_t *b, int file_order)
+{
+    if (file_order) return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+    return (uint32_t)b[3] << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[1] << 8 | b[0];
+}
+
 static int put_string(spv_asm *a)
 {
     const spv_tok *t = next_tok(a);
@@ -596,16 +609,12 @@ static int put_string(spv_asm *a)
         if (c == '\\' && i + 2 < t->n) c = t->p[++i];
         bytes[k++] = (uint8_t)c;
         if (k == 4) {
-            uint32_t v = a->big ? ((uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 | (uint32_t)bytes[2] << 8 | bytes[3])
-                                : ((uint32_t)bytes[3] << 24 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[1] << 8 | bytes[0]);
-            if (!put(a, v, 1)) return 0;
+            if (!put(a, pack4(bytes, a->big && a->opcode == 11), 1)) return 0;
             k = 0;
         }
     }
     memset(bytes + k, 0, 4 - k);
-    return put(a, a->big ? ((uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 | (uint32_t)bytes[2] << 8 | bytes[3])
-                         : ((uint32_t)bytes[3] << 24 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[1] << 8 | bytes[0]),
-               1);
+    return put(a, pack4(bytes, a->big && a->opcode == 11), 1);
 }
 
 static int put_one(spv_asm *a, const xxbyte_spirv_operand_desc *d, int depth)
@@ -833,6 +842,7 @@ static int encode_line(xc_context *ctx, xc_spirv_state *s, const char *name, cha
         rest = q;
     }
     if (!xxbyte_spirv_opcode_from_name(mnemonic, strlen(mnemonic), &opcode)) return xc_error(ctx, "unknown SPIR-V instruction '%s'", mnemonic);
+    a.opcode = opcode;
     desc = xxbyte_spirv_opcode_operands(opcode, &count);
     if (!tokenize(ctx, rest, &a.toks, &a.count)) return 0;
     if (!put(&a, 0, 0)) goto done;

@@ -67,9 +67,9 @@ pca56, FIX and CIX from ev6), xxasm does not.
   -m21164 / -m21264a.
 - `tests/test_alpha_catalog.c` (decode, print, assemble, compare): every
   form on each CPU it has, in four print styles (software or numeric
-  names, with or without aliases). `--samples 30`: seed 1 (default)
-  270,800 passes, 44,912 equivalents; seeds 5 and 7 see REPORT; always 0
-  gaps, 0 mismatches. Equivalents are texts with two encodings (bits
+  names, with or without aliases). `--samples 30`: default seed 270,800
+  passes and 44,912 equivalents, `--seed 5` 269,792 and 45,724,
+  `--seed 7` 270,292 and 45,352; 0 gaps, 0 mismatches each. Equivalents are texts with two encodings (bits
   objdump ignores, `mov t0,t1` = `bis zero,t0,t1`), which reassemble to a
   word cdisasm prints identically.
 - `cdisasm/tools/alpha/gas_xcheck.py`: 16 samples per form printed with

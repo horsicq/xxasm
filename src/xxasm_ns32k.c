@@ -15,7 +15,8 @@
  *   disp2(disp1(fp|sp|sb)), disp(fp|sp|sb), disp(pc), @addr (absolute),
  *   EXT(disp1) + disp2, tos, base[rN:b|w|d|q] (scaled index); a bare
  *   expression is a PC-relative address (the target, as objdump prints it).
- *   Branch, bsr, cxp and acb targets are addresses; ret/rxp/rett/enter
+ *   Branch, bsr, cxp and acb targets are addresses ("br" is accepted for
+ *   objdump's "but"); ret/rxp/rett/enter
  *   displacements are numbers. Register lists [r0,r3], string options
  *   [b,w] / [b,u], setcfg [c,m,f,i], cinv [a,i,d], lpr/spr and lmr/smr
  *   register names, movm/cmpm lengths (in elements), inss/exts offset and
@@ -597,6 +598,7 @@ int xc_encode_ns32k(xc_context *ctx, const xc_instruction *instruction)
     if (strlen(instruction->mnemonic) >= sizeof(name)) return xc_error(ctx, "unknown NS32000 mnemonic '%s'", instruction->mnemonic);
     for (i = 0; instruction->mnemonic[i]; ++i) name[i] = (char)tolower((unsigned char)instruction->mnemonic[i]);
     name[i] = 0;
+    if (!strcmp(name, "br")) strcpy(name, "but"); /* National's name of the unconditional branch (objdump: "but") */
     if (count > 8) return xc_error(ctx, "too many operands");
     for (i = 0; i < count; ++i) texts[i] = instruction->operands[i];
     ctx->catalog_verified = true;
