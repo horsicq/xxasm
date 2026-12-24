@@ -22,6 +22,7 @@
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_cbpf.h>
 #include <ctype.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -259,11 +260,16 @@ int xc_encode_cbpf(xc_context *ctx, const char *name, char *text, uint8_t **byte
     /* "(NNN)" from tcpdump -d */
     if (name[0] == '(') {
         char *end = NULL;
-        long v = strtol(name + 1, &end, 10);
+        long long v;
         const char *w;
+        errno = 0;
+        v = strtoll(name + 1, &end, 10);
         if (!end || end == name + 1 || strcmp(end, ")")) return xc_error(ctx, "classic BPF: malformed instruction number '%s'", name);
+        /* tcpdump prints the number as a C int: -2^31 .. 2^32-1 covers it and its unsigned reading */
+        if (errno == ERANGE || v < -2147483647LL - 1 || v > 4294967295LL)
+            return xc_error(ctx, "classic BPF: instruction number '%s' out of range", name);
         if ((uint32_t)v != current_index(ctx))
-            return xc_error(ctx, "classic BPF: instruction number %ld, but this is instruction %u", v, (unsigned)current_index(ctx));
+            return xc_error(ctx, "classic BPF: instruction number %lld, but this is instruction %u", v, (unsigned)current_index(ctx));
         w = skip_ws(text);
         n = 0;
         while (w[n] && w[n] != ' ' && w[n] != '\t') ++n;

@@ -164,12 +164,13 @@ static int encode(xc_context *ctx, const elc_form *f, char *text, uint8_t *b, si
             *n = 3;
             return 1;
         case E_RJUMP: {
-            int64_t d;
+            uint64_t d;
             if (!*text) return xc_error(ctx, "missing operand");
             if (!xc_eval(ctx, text, &v)) return 0;
-            d = (int64_t)v - (int64_t)(ctx->pc + 2) + 128;
+            /* modulo 2^64: no signed overflow for any target or origin */
+            d = v - (uint64_t)(ctx->pc + 2u) + 128u;
             if (!ctx->final && ctx->unresolved) d = 128;
-            if (d < 0 || d > 255) return xc_error(ctx, "relative jump target out of range");
+            if (d > 255) return xc_error(ctx, "relative jump target out of range");
             b[0] = f->opcode;
             b[1] = (uint8_t)d;
             *n = 2;

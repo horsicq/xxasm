@@ -735,6 +735,15 @@ int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands
     int named = 0;
     ctx->size = 0;
     if ((ctx->pc & 3u) && ctx->final) return xc_error(ctx, "AMDGPU instruction at an address that is not a multiple of 4");
+    {
+        /* an unterminated note would hide the rest of the operands from the encoder */
+        const char *c = operands;
+        while (c && (c = strstr(c, "/*")) != NULL) {
+            const char *e = strstr(c + 2, "*/");
+            if (!e) return xc_error(ctx, "AMDGPU %s: unterminated '/*' comment", mnemonic);
+            c = e + 2;
+        }
+    }
     if (!xg_normalise(mnemonic, operands, input, sizeof(input))) return xc_error(ctx, "AMDGPU instruction text too long");
     name_len = strcspn(input, " ");
     xg_notes(operands, notes, sizeof(notes));

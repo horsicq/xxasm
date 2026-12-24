@@ -51,7 +51,7 @@ typedef struct xh_token {
     const char *s;
     size_t n;
     uint64_t num;
-    int op; /* XH_OP: operand index; XH_EXT: 0x1d address, 0x1e unsigned, 0x1f signed */
+    int op; /* XH_OP: operand index; XH_EXT: 0x1d address, 0x1e unsigned, 0x1f signed; XH_NUM: 1 when the value overflowed 64 bits */
 } xh_token;
 
 typedef struct xh_value {
@@ -107,19 +107,26 @@ static int xh_tokenize(const char *s, xh_token *t, int capacity)
         } else if (isdigit(c)) {
             const char *e = s;
             uint64_t v = 0;
+            int overflow = 0;
             if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && isxdigit((unsigned char)s[2])) {
                 e = s + 2;
                 while (isxdigit((unsigned char)*e)) {
+                    if (v >> 60) overflow = 1;
                     v = v * 16 + (uint64_t)(isdigit((unsigned char)*e) ? *e - '0' : (tolower((unsigned char)*e) - 'a' + 10));
                     ++e;
                 }
             } else {
-                while (isdigit((unsigned char)*e)) v = v * 10 + (uint64_t)(*e++ - '0');
+                while (isdigit((unsigned char)*e)) {
+                    uint64_t d = (uint64_t)(*e++ - '0');
+                    if (v > (UINT64_MAX - d) / 10u) overflow = 1;
+                    v = v * 10 + d;
+                }
             }
             /* a number glued to letters ("1f", "0b101") is an expression atom */
             while (isalnum((unsigned char)*e) || *e == '_') ++e;
             t[n].kind = XH_NUM;
             t[n].num = v;
+            t[n].op = overflow; /* a wrapped value must not match a literal of the template or name a register */
             t[n].n = (size_t)(e - s);
             s = e;
         } else {
@@ -136,7 +143,7 @@ static bool xh_same(const xh_token *a, const xh_token *b)
 {
     size_t i;
     if (a->kind != b->kind) return false;
-    if (a->kind == XH_NUM) return a->num == b->num;
+    if (a->kind == XH_NUM) return a->num == b->num && !a->op && !b->op;
     if (a->n != b->n) return false;
     for (i = 0; i < a->n; ++i)
         if (tolower((unsigned char)a->s[i]) != tolower((unsigned char)b->s[i])) return false;
@@ -306,7 +313,7 @@ static int xh_value_of(xc_context *ctx, uint32_t kind, const xh_token *in, xh_sp
             int limit = kind == CDISASM_HEXAGON_OP_SS ? 128 : 32;
             v->v0 = xh_numbered(t, prefix, limit);
             v->v1 = (int64_t)in[sp.first + 2].num;
-            if (in[sp.first + 2].n > 1 && in[sp.first + 2].s[0] == '0') return -1;
+            if ((in[sp.first + 2].n > 1 && in[sp.first + 2].s[0] == '0') || in[sp.first + 2].op) return -1;
             return v->v0 < 0 || v->v1 >= limit ? -1 : 1;
         }
         case CDISASM_HEXAGON_OP_NEW:

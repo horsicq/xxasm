@@ -73,6 +73,7 @@ static int parse_param(xc_context *ctx, const char **ps, int32_t *value, int *wi
             ++s;
             ++digits;
         }
+        if (neg && v > 0x80000000u) return xc_error(ctx, "parameter out of range");
         if (neg) v = (uint64_t)(-(int64_t)v);
         *value = (int32_t)(uint32_t)v;
     } else {
