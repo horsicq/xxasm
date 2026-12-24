@@ -289,7 +289,7 @@ int xc_encode_loongarch(xc_context *ctx, const xc_instruction *instruction)
         form = &cdisasm_loongarch_forms()[al->form_id];
         memset(order, 0, sizeof(order));
         for (k = 0; k < al->operand_count; ++k) order[al->operand[k]] = &ops[k];
-        for (k = 0; k < al->condition_count; ++k) {
+        for (k = 0; k < al->condition_count && k < sizeof(fixed) / sizeof(fixed[0]); ++k) {
             const cdisasm_loongarch_form_operand *spec = &cdisasm_loongarch_form_operands()[form->operand_id[al->condition_operand[k]]];
             memset(&fixed[k], 0, sizeof(fixed[k]));
             if (spec->kind <= CDISASM_LOONGARCH_OP_SCR) {
