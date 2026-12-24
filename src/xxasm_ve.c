@@ -202,7 +202,8 @@ static int xv_mem_split(const char *t, char *disp, char *index, char *base, int 
         memcpy(disp, t, n + 1);
         return 1;
     }
-    if (t[n - 1] != ')' || strchr(open + 1, '(') || (size_t)(open - t) >= XV_TEXT) return 0;
+    /* every piece fits XV_TEXT: the squeezed operand text may be up to 2 * XV_TEXT long */
+    if (t[n - 1] != ')' || strchr(open + 1, '(') || n >= XV_TEXT) return 0;
     memcpy(disp, t, (size_t)(open - t)), disp[open - t] = 0;
     *has_paren = 1;
     comma = strchr(open, ',');
@@ -290,7 +291,7 @@ static int xv_operand(xv_state *s, uint64_t match, uint32_t pk, const char *t)
             const char *open = strchr(t, '(');
             size_t n = strlen(t);
             char vr[XV_TEXT];
-            if (!open || t[n - 1] != ')' || (size_t)(open - t) >= sizeof(vr)) return 0;
+            if (!open || t[n - 1] != ')' || n >= sizeof(vr) || n >= sizeof(ix)) return 0;
             memcpy(vr, t, (size_t)(open - t)), vr[open - t] = 0;
             memcpy(ix, open + 1, n - (size_t)(open - t) - 2), ix[n - (size_t)(open - t) - 2] = 0;
             if (!xv_vreg(vr, &r) || !xv_put(s, 24, 8, r)) return 0;

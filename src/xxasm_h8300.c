@@ -11,8 +11,9 @@
  * its field; an encoding is accepted only when every field holds its value
  * exactly and cdisasm decodes the bytes again to the same template and
  * values on the processor (CDISASM_H8300_MODE_STRICT: the forms its
- * h8300-elf-as accepts). The shortest such form wins (on a tie the one with
- * more fixed bits, which cdisasm tries first).
+ * levels). A number written in the style the form prints ("#4" / "#0x4")
+ * comes first, then the shortest encoding, then on equal length the smaller
+ * bytes (unused bits clear, as h8300-elf-as emits them).
  *   - An operand size ":2", ":3", ":8", ":16", ":24", ":32" may be left
  *     out: the shortest form that holds the value is taken.
  *   - Branch targets are absolute (numbers, labels, "." or "$" for the
@@ -202,11 +203,11 @@ static int xh_token_parse(xc_context *ctx, const cdisasm_h8300_opspec *s, int h8
             }
             if (xh_is_register_name(t)) return 0;
             if ((r = xh_eval(ctx, t, &v, &unres)) <= 0) return r;
-            tok->value = (int64_t)(uint32_t)v;
             tok->unresolved = unres;
             if (unres) return 1;
             d = (int64_t)(int32_t)(uint32_t)(v - (int64_t)ctx->pc - s->pc_add);
             if (has_want && d != want) return 0; /* objdump prints the displacement of this form */
+            tok->value = (int64_t)(ctx->pc + s->pc_add + (uint64_t)d); /* the target as cdisasm computes it */
             d -= s->add;
             if (!s->scale || d % s->scale) return 0;
             d /= s->scale;
@@ -441,10 +442,14 @@ int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
             }
             continue;
         }
-        /* a number written as objdump prints this form (hex / decimal) first, then the shortest */
-        if (best_len && (style < best_style || (style == best_style && form->length >= best_len))) continue;
+        /* a canonical form before an alternative encoding, a number written as objdump prints this
+         * form (hex / decimal) first, then the shortest */
+        if (!(form->flags & CDISASM_H8300_FLAG_ALTERNATIVE)) style += 2;
+        if (best_len && (style < best_style || (style == best_style && form->length > best_len))) continue;
         budget = 4096;
         if (!xh_search(ctx, form, tid, h8300_names, tokens, toks, 0, bytes, &budget)) continue;
+        /* equal length: the encoding with the unused bits clear (smaller bytes), as h8300-elf-as */
+        if (best_len && style == best_style && form->length == best_len && memcmp(bytes, best, best_len) >= 0) continue;
         memcpy(best, bytes, form->length);
         best_len = form->length;
         best_style = style;

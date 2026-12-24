@@ -137,6 +137,11 @@ typedef struct lb_frame {
     int auto_words;
 } lb_frame;
 
+/* Open blocks copy the BLOCKINFO abbreviations they inherit, so nesting
+ * multiplies them; a cap on the pointers all open blocks hold (the one
+ * xxbyte's walker applies) keeps a short source from needing gigabytes. */
+#define LB_HELD_ABBREV_LIMIT (UINT64_C(1) << 22)
+
 typedef struct lb_state {
     /* output position: ctx->pc bytes plus `pending` bits held back */
     uint8_t pending;
@@ -161,6 +166,7 @@ typedef struct lb_state {
     uint32_t *words, *words_prev;
     size_t nwords, cwords, nwords_prev, cwords_prev;
     size_t enters;
+    uint64_t held; /* abbreviation pointers of all open frames */
 } lb_state;
 
 static int grow(void **items, uint32_t *cap, uint32_t count, size_t size)
@@ -222,6 +228,7 @@ static void clear_stream(lb_state *s)
     s->nnext = 0;
     s->building = 0;
     s->depth = 0;
+    s->held = 0;
     if (s->frames) {
         memset(&s->frames[0], 0, sizeof(lb_frame));
         s->frames[0].width = 2;
@@ -700,6 +707,7 @@ static int apply_enter(lb_entry *e, int auto_words)
         if (!grow((void **)&s->frames, &cap, s->depth + 1u, sizeof(lb_frame))) return xc_error(e->ctx, "out of memory");
         s->cframes = cap;
     }
+    if (info && s->held + info->nab > LB_HELD_ABBREV_LIMIT) return xc_error(e->ctx, "too many inherited abbreviations in open blocks");
     nf = &s->frames[s->depth + 1u];
     memset(nf, 0, sizeof(*nf));
     nf->width = (uint32_t)e->width;
@@ -717,6 +725,7 @@ static int apply_enter(lb_entry *e, int auto_words)
             nf->ab[nf->nab++] = info->ab[i];
         }
     nf->inherited = nf->nab;
+    s->held += nf->nab;
     ++s->depth;
     if (nf->block == 0) {
         /* a BLOCKINFO block starts a new set */
@@ -771,6 +780,7 @@ static int apply_end(lb_entry *e)
         s->cnext = 0;
         s->building = 0;
     }
+    s->held -= f->nab;
     free_frame(f);
     --s->depth;
     return 1;
@@ -878,11 +888,16 @@ static int apply_define(lb_entry *e, xxbyte_llvmbc_abbrev *a)
         info->ab[info->nab++] = a;
         return 1;
     }
+    if (s->held >= LB_HELD_ABBREV_LIMIT) {
+        free_abbrev(a);
+        return xc_error(e->ctx, "too many abbreviations in open blocks");
+    }
     if (!grow((void **)&f->ab, &f->cab, f->nab, sizeof(*f->ab))) {
         free_abbrev(a);
         return xc_error(e->ctx, "out of memory");
     }
     f->ab[f->nab++] = a;
+    ++s->held;
     return 1;
 }
 

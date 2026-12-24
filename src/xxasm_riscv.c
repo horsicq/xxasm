@@ -131,6 +131,7 @@ static int xr_parse(xc_context *ctx, const char *source, xr_operand *op)
     size_t n;
     int reg, kind;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(text)) return xc_error(ctx, "RISC-V operand too long");
     xr_copy(text, sizeof(text), source);
     xr_copy(op->text, sizeof(op->text), xc_trim(text));
     xr_copy(text, sizeof(text), op->text);
@@ -250,23 +251,10 @@ static int xr_put_immediate(uint32_t *word, const cdisasm_riscv_form_operand *sp
     return 1;
 }
 
-/* CSR name -> number, from cdisasm's table (built once per XLEN). */
+/* CSR name -> number, from cdisasm's table (no shared cache: reentrant). */
 static int xr_csr_number(const char *name, uint32_t xlen)
 {
-    static char names[2][0x1000][20];
-    static bool built[2];
-    unsigned slot = xlen == 32 ? 0u : 1u;
-    uint32_t code;
-    if (!built[slot]) {
-        for (code = 0; code < 0x1000u; ++code) {
-            const char *n = cdisasm_riscv_csr_name(code, xlen);
-            xr_copy(names[slot][code], sizeof(names[slot][code]), n ? n : "");
-        }
-        built[slot] = true;
-    }
-    for (code = 0; code < 0x1000u; ++code)
-        if (names[slot][code][0] && !strcmp(names[slot][code], name)) return (int)code;
-    return -1;
+    return cdisasm_riscv_csr_from_name(name, xlen);
 }
 
 static int xr_fence_set(const char *name)
@@ -783,7 +771,7 @@ static int xr_li(xc_context *ctx, const xr_operand *rd, int64_t value, bool rv64
     {
         uint64_t hi52 = ((uint64_t)value + 0x800u) >> 12; /* the arithmetic shift of value + 0x800 */
         unsigned shift = 12;
-        if ((value + 0x800) < 0) hi52 |= ~(~UINT64_C(0) >> 12);
+        if ((((uint64_t)value + 0x800u) >> 63) & 1u) hi52 |= ~(~UINT64_C(0) >> 12); /* wrapping sum, no signed overflow */
         while (!(hi52 & 1u)) {
             hi52 = (uint64_t)((int64_t)hi52 >> 1);
             ++shift;
@@ -850,7 +838,7 @@ static int xr_statement(xc_context *ctx, const char *mnemonic, xr_operand *ops, 
         uint64_t pc = ctx->pc + ctx->size;
         int64_t offset = target->unresolved ? 0 : (int64_t)(target->value - pc);
         int64_t lo = (int64_t)(((int64_t)((uint64_t)offset << 52)) >> 52);
-        uint64_t hi = ((uint64_t)(offset - lo) >> 12) & 0xfffffu;
+        uint64_t hi = (((uint64_t)offset - (uint64_t)lo) >> 12) & 0xfffffu;
         const char *rd = !strcmp(name, "call") ? (count == 2 ? ops[0].text : "ra") : !strcmp(name, "tail") ? "t1" : ops[0].text;
         char text[3 * XR_TEXT + 64];
         if (!xr_rv64(&features) || (offset >= INT32_MIN && offset <= INT32_MAX)) {
@@ -941,10 +929,17 @@ int xc_riscv_option(xc_context *ctx, char *text)
                 char isa[48];
                 unsigned w;
                 memset(&group, 0, sizeof(group));
-                snprintf(isa, sizeof(isa), "rv64i_%s", item + 1);
-                if (bit < 0 && !cdisasm_riscv_features_from_string(isa, &group)) return xc_error(ctx, "unknown RISC-V extension '%s'", item + 1);
-                if (bit >= 0) group.bits[bit / 64] |= UINT64_C(1) << (bit % 64);
-                else group.bits[0] &= ~(UINT64_C(1) << 0); /* the rv64 of the helper string */
+                if (bit < 0 && ((size_t)snprintf(isa, sizeof(isa), "rv64i_%s", item + 1) >= sizeof(isa) || !cdisasm_riscv_features_from_string(isa, &group)))
+                    return xc_error(ctx, "unknown RISC-V extension '%s'", item + 1);
+                if (bit >= 0) {
+                    group.bits[bit / 64] |= UINT64_C(1) << (bit % 64);
+                } else {
+                    /* Only the umbrella's members: not the rv64, I, Zicsr and privileged
+                     * bits of the helper string (`-c` must not remove the base ISA). */
+                    cdisasm_riscv_features helper;
+                    if (!cdisasm_riscv_features_from_string("rv64i", &helper)) memset(&helper, 0, sizeof(helper));
+                    for (w = 0; w < CDISASM_RISCV_FEATURE_WORDS; ++w) group.bits[w] &= ~helper.bits[w];
+                }
                 for (w = 0; w < CDISASM_RISCV_FEATURE_WORDS; ++w) {
                     if (item[0] == '+') ctx->riscv_features_add[w] |= group.bits[w], ctx->riscv_features_remove[w] &= ~group.bits[w];
                     else ctx->riscv_features_remove[w] |= group.bits[w], ctx->riscv_features_add[w] &= ~group.bits[w];

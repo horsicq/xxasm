@@ -513,6 +513,29 @@ static int xg_special_raw(xg_state *st, const uint16_t *t, int *handled)
         if (fsve && st->in.encoding == CDISASM_AMDGPU_ENC_SCRATCH) {
             const char *s = st->input + st->pos;
             xg_set(st, fsve, !strncmp(s, "off", 3) && xg_boundary(s[3]) ? 0u : 1u);
+        } else if (st->in.encoding == CDISASM_AMDGPU_ENC_SCRATCH) {
+            /* gfx9/gfx10 SCRATCH: vaddr prints "off" when saddr is used, and saddr comes later: choose a
+             * saddr value now that prints the next token and makes vaddr print "off" */
+            const char *s = st->input + st->pos, *nx = s + 3;
+            uint32_t fsa = cdisasm_amdgpu_role_field(st->in.cpu, st->in.encoding, "saddr");
+            const uint16_t *it = cdisasm_amdgpu_template(cdisasm_amdgpu_forms()[st->in.form_id].template_id);
+            if (fsa && it && !strncmp(s, "off", 3) && xg_boundary(s[3])) {
+                uint32_t keep = cdisasm_amdgpu_field_get(st->in.dword, CDISASM_AMDGPU_MAX_DWORDS, fsa), width = cdisasm_amdgpu_field_width(fsa), v;
+                size_t tl = 0;
+                if (nx[0] == ',' && nx[1] == ' ') nx += 2;
+                tl = strcspn(nx, " ,");
+                for (; *it != CDISASM_AMDGPU_T_END && !(*it == CDISASM_AMDGPU_T_MOD && it[1] == fsa); it += cdisasm_amdgpu_item_size(it)) {}
+                if (*it == CDISASM_AMDGPU_T_MOD && width && width <= 8u) {
+                    for (v = 0; v < (1u << width); ++v) {
+                        char a[64], b[64];
+                        xg_set(st, fsa, v);
+                        xg_item(st, t, a, sizeof(a));
+                        xg_item(st, it, b, sizeof(b));
+                        if (!strcmp(a, "off") && strlen(b) == tl && !strncmp(b, nx, tl)) break;
+                    }
+                    if (v == (1u << width)) xg_set(st, fsa, keep);
+                }
+            }
         }
         *handled = 0;
         return 0;

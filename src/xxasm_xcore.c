@@ -159,7 +159,7 @@ static int xx_try(xc_context *ctx, uint32_t id, const char *text)
         }
         if (unres) unresolved = true, v = 0;
         if (k == CDISASM_XCORE_OPK_N) {
-            if (v > 0) return 0;
+            if (v > 0 || v == INT64_MIN) return 0;
             v = -v;
         } else if (v < 0) {
             return 0;
