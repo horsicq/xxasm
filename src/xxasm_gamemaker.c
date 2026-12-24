@@ -12,7 +12,9 @@
  *   push.v self.#16  pushglb.v global.[array]#0  pop.v.v other.#8
  *   pop.e.v 5           (a swap: the 16-bit field)
  *   dup.v 1  dup.i 0 5  callv.v 2  call.i #12(argc=2)
- *   b +3  bt -12  pushenv +5  popenv -4  popenv <drop>
+ *   b +3  bt -12  pushenv +5  popenv -4  popenv <drop>  (13/14: -8388608..
+ *   8388607 words; 15+: -4194304..4194303 and 8388608..12582911; -1048576
+ *   is <drop>)
  *   chkindex.e  pushref.i 5  break.e -12
  * A variable is [instance "."] ["[" vartype "]"] "#" chain: instance a name
  * (self other all noone global builtin local stacktop arg static) or a
@@ -30,13 +32,6 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-
-static int ieq(const char *a, const char *b)
-{
-    for (; *a && *b; ++a, ++b)
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-    return !*a && !*b;
-}
 
 static int ieqn(const char *a, size_t n, const char *b)
 {
@@ -396,9 +391,10 @@ int xc_encode_gamemaker(xc_context *ctx, const char *name, char *text, uint8_t *
                 s += 6;
                 field = 0xF00000u;
             } else {
-                if (!number(&s, -0x400000, 0xBFFFFF, &v)) return xc_error(ctx, "invalid branch offset (words)");
-                if (v >= 0x400000 && v < 0x800000) return xc_error(ctx, "branch offset %lld cannot be encoded", (long long)v);
-                field = v < 0 ? (uint32_t)v & 0x7FFFFFu : (uint32_t)v;
+                /* 13/14: 24-bit signed; 15+: sign bit 22, bit 23 a value bit of a positive offset */
+                if (!number(&s, mode <= 14 ? -0x800000 : -0x400000, mode <= 14 ? 0x7FFFFF : 0xBFFFFF, &v)) return xc_error(ctx, "invalid branch offset (words)");
+                if ((mode > 14 && v >= 0x400000 && v < 0x800000) || v == -0x100000) return xc_error(ctx, "branch offset %lld cannot be encoded", (long long)v);
+                field = (uint32_t)v & (mode <= 14 ? 0xFFFFFFu : v < 0 ? 0x7FFFFFu : 0xFFFFFFu);
             }
             if (!end_of(ctx, s)) return 0;
             put32(code, &n, ((uint32_t)opcode << 24) | field);

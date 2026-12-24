@@ -17,7 +17,9 @@
  * "hw_mfpr t0,0x10"; registers by software name (v0 t0-t12 s0-s5 fp a0-a5
  * ra pv at gp sp zero), by number ($0-$31, $f0-$f31), with or without '$'.
  * Branch and jump-hint operands are target addresses, as objdump prints
- * them ("br 0x1004", "jsr ra,(t12),0x2000"); a label works the same way. */
+ * them ("br 0x1004", "jsr ra,(t12),0x2000"); a label works the same way.
+ * GNU as's names bis, bic, xornot and jsr_coroutine are taken for or,
+ * andnot, eqv and jcr; "unop" is ldq_u zero,0(sp), as GNU as writes it. */
 #include "xxasm_internal.h"
 
 #include <ctype.h>
@@ -209,6 +211,8 @@ static int xa_try(xc_context *ctx, uint32_t id, const xa_operand *ops, size_t co
         if (spec->width == 5 && (spec->pos == 21 || spec->pos == 16 || spec->pos == 0) && spec->kind <= CDISASM_ALPHA_OP_BASE)
             set |= 1u << (spec->pos == 21 ? CDISASM_ALPHA_FIELD_RA : spec->pos == 16 ? CDISASM_ALPHA_FIELD_RB : CDISASM_ALPHA_FIELD_RC);
     }
+    /* "unop" leaves rb and the displacement free; GNU as writes ldq_u zero,0(sp) */
+    if (!form->operand_count && !strcmp(cdisasm_alpha_name(form->name_id), "unop")) word |= UINT32_C(30) << 16;
     /* constraints: a field tied to a written field gets its register */
     for (i = 0; i < form->constraint_count; ++i) {
         uint32_t a = form->constraint[i] >> 4, b = form->constraint[i] & 15u, from, to, value;
@@ -267,7 +271,14 @@ int xc_encode_alpha(xc_context *ctx, const xc_instruction *instruction)
     for (i = 0; i < instruction->count; ++i)
         if (!xa_parse(ctx, instruction->operands[i], ops, &count)) return 0;
     ctx->catalog_verified = true;
-    if (!xa_find_name(name, &name_id)) return xc_error(ctx, "unknown Alpha mnemonic '%s'", instruction->mnemonic);
+    if (!xa_find_name(name, &name_id)) {
+        /* GNU as names that objdump prints differently */
+        static const char *const synonyms[][2] = {{"bis", "or"}, {"bic", "andnot"}, {"xornot", "eqv"}, {"jsr_coroutine", "jcr"}};
+        for (i = 0; i < sizeof(synonyms) / sizeof(synonyms[0]); ++i)
+            if (!strcmp(name, synonyms[i][0])) break;
+        if (i == sizeof(synonyms) / sizeof(synonyms[0]) || !xa_find_name(synonyms[i][1], &name_id))
+            return xc_error(ctx, "unknown Alpha mnemonic '%s'", instruction->mnemonic);
+    }
     cpu_bit = UINT32_C(1) << (ctx->processor & 0xFFFFu);
     for (f = 0; f < total; ++f) {
         const cdisasm_alpha_form *form = &cdisasm_alpha_forms()[f];

@@ -67,10 +67,15 @@ What cdisasm prints in every style, in any case:
   RELATIVE, UPPER|BITNAMES), at random addresses: 111/111 forms hit,
   1,460,880 instructions, 1,460,880 pass, 0 gaps, 0 mismatches.
   `--second 256` (every instruction: 1,596,300 per CPU and style):
-  see below.
+  111/111 forms hit, 19,155,600 instructions, 19,155,600 pass, 0 gaps,
+  0 mismatches.
 - `cdisasm/tools/mcs51/xxasm_xcheck.py`: the texts printed by the
   independent Python decoder (not by cdisasm) for every instruction, on
-  both CPUs, in 7 option sets, assembled by the xxasm CLI: see below.
+  both CPUs, in 7 option sets, assembled by the xxasm CLI (`--second 256`,
+  1,596,300 instructions per CPU and option set): 22,348,200 give their
+  bytes back, 0 differ.
 - cdisasm side: `cdisasm/tools/validation/mcs51_ref_diff.py --full` compares
   cdisasm with the Python decoder on all 2^24 3-byte inputs (+ every
-  truncated input) for both CPUs and 7 option sets: 0 differences.
+  truncated input) for both CPUs and 7 option sets: 235,802,112 inputs
+  compared (234,793,384 valid instructions), 0 differences. The ctest
+  (`--second 17`) runs a sampled subset of the same comparison.

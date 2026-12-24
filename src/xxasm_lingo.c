@@ -19,8 +19,9 @@
  *                  jmp/jmpifz/endrepeat "[N]" or an expression (a label);
  *                  pushfloat32 a decimal/exponent number, nan, -nan, inf,
  *                  -inf, or 0xXXXXXXXX (the bits). Without an operand an
- *                  operand opcode encodes 0 ("unk40", as ProjectorRays
- *                  prints byte 0x40 with any operand).
+ *                  operand opcode encodes 0; "unk40" alone is byte 0x40
+ *                  with operand 0 (ProjectorRays prints byte 0x40 without
+ *                  its operand), "unk40 N" the 2-byte form.
  *     "..."        the rest of the line is ignored (ProjectorRays'
  *                  decompiled translation of the bytecode).
  * The structure lines of a .lasm listing ("on h a, b", "method h",
@@ -227,7 +228,9 @@ int xc_encode_lingo(xc_context *ctx, const char *name, char *text, uint8_t **byt
             return xc_error(ctx, "invalid %s operand '%s'", word, operand);
         }
         if (op == XXBYTE_LINGO_PUSHFLOAT32 && !width) width = 4;
+        if (!width && op == 0x40 && !operand[0]) width = 1; /* "unk40": byte 0x40, printed without its operand */
         if (!width) width = xxbyte_lingo_default_width((uint32_t)op, value);
+        if (!width && value > INT32_MAX && value <= (int64_t)UINT32_MAX) width = 4; /* 0x80000000..0xFFFFFFFF as written */
         if (!width || !fits((uint32_t)op, width, value)) return xc_error(ctx, "%s operand %lld out of range", word, (long long)value);
         encoded = (uint32_t)(uint64_t)value;
         code[n++] = (uint8_t)(op + (width == 1 ? 0x00 : width == 2 ? 0x40 : 0x80));

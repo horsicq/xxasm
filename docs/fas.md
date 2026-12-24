@@ -95,6 +95,22 @@ Container (all low):
   header), not by the type number; the type names 0x0532 fas, 0x04D0 lsp,
   0x0537 dcl and 0x053C txt are guesses.
 
+## Listing
+
+`xxbyte_cli -f fas -F FILE` (or `xxbyte_disasm_file`) lists a `.fas` file
+or every FAS module of a `.vlx` bundle: header, both streams (decrypted for
+FAS4), the rebuilt vars table, the trailer and a triage summary. Each
+function-stream line is commented with its control flow (`call`, `return`,
+`jump`, `branch`), the vars entry of each symbol reference, and branch or
+entry targets:
+
+    +0034 0000005E  35 01 01 00 00     call_builtin 1, v1, 0  ; call v1 = symbol "COMMAND" [exec]
+    +0044 0000006E  0D 03 00           brf +3  ; branch -> +004A
+    +0054 0000007E  16                 ret  ; return
+
+Function starts (`entry` opcodes and `defun` targets) get a
+`; function at +NNNN (defun vN ...)` heading.
+
 ## Syntax
 
 One instruction per line: the mnemonic (case-insensitive) and its operands
