@@ -29,6 +29,13 @@ typedef struct vba_out {
     int oom;
 } vba_out;
 
+/* An operand error after output started: free the buffer, then report. */
+#define VBA_FAIL(...)                       \
+    do {                                    \
+        xx_mem_free(o.p);                   \
+        return xc_error(ctx, __VA_ARGS__);  \
+    } while (0)
+
 static void out_bytes(vba_out *o, const void *data, size_t n)
 {
     if (o->oom) return;
@@ -410,30 +417,30 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                     out16(&o, 0);
                     break;
                 }
-                if (!n || !parse_name(mode, t, n, &v, &type)) return xc_error(ctx, "VBA identifier expected (id_XXXX or a built-in name)");
+                if (!n || !parse_name(mode, t, n, &v, &type)) VBA_FAIL("VBA identifier expected (id_XXXX or a built-in name)");
                 if (!exact && id != XXBYTE_VBA_ID_RESUME && type >= 0) {
-                    if (name_type >= 0 && name_type != type) return xc_error(ctx, "conflicting type suffixes");
+                    if (name_type >= 0 && name_type != type) VBA_FAIL("conflicting type suffixes");
                     name_type = type;
                 } else if (exact && type >= 0 && t[0] != '[') {
                     /* exact form: a suffix is part of a built-in name only */
-                    return xc_error(ctx, "type suffix in exact VBA syntax; use /0xNN");
+                    VBA_FAIL("type suffix in exact VBA syntax; use /0xNN");
                 }
                 out16(&o, v);
                 p = t + n;
                 break;
             }
             case XXBYTE_VBA_KIND_IMM:
-                if (!n || !parse_number(t, n, 4, &v)) return xc_error(ctx, "16-bit VBA immediate expected");
+                if (!n || !parse_number(t, n, 4, &v)) VBA_FAIL("16-bit VBA immediate expected");
                 out16(&o, v);
                 p = t + n;
                 break;
             case XXBYTE_VBA_KIND_OPEN_MODE:
-                if (!n || !(parse_number(t, n, 4, &v) || (!exact && parse_open_mode(t, n, &v)))) return xc_error(ctx, "Open mode expected");
+                if (!n || !(parse_number(t, n, 4, &v) || (!exact && parse_open_mode(t, n, &v)))) VBA_FAIL("Open mode expected");
                 out16(&o, v);
                 p = t + n;
                 break;
             case XXBYTE_VBA_KIND_OBJECT:
-                if (!n || !prefixed_hex(t, n, "imp_", 4, &v)) return xc_error(ctx, "object-table offset imp_XXXX expected");
+                if (!n || !prefixed_hex(t, n, "imp_", 4, &v)) VBA_FAIL("object-table offset imp_XXXX expected");
                 out16(&o, v);
                 p = t + n;
                 break;
@@ -448,7 +455,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                     op_type = (op_type < 0 ? 0 : op_type) | 0x20;
                     t = token(t + n, &n);
                 }
-                if (!n || !prefixed_hex(t, n, pre, 8, &v)) return xc_error(ctx, "%sXXXXXXXX expected", pre);
+                if (!n || !prefixed_hex(t, n, pre, 8, &v)) VBA_FAIL("%sXXXXXXXX expected", pre);
                 out32(&o, v);
                 p = t + n;
                 if (kinds[k] == XXBYTE_VBA_KIND_VARIABLE) {
@@ -458,12 +465,12 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                         out16(&o, v);
                         p = t2 + n;
                     } else if (op_type >= 0 && (op_type & 0x10)) {
-                        return xc_error(ctx, "op type 0x10 needs the variable's 16-bit word");
+                        VBA_FAIL("op type 0x10 needs the variable's 16-bit word");
                     }
                 }
                 if (kinds[k] == XXBYTE_VBA_KIND_CONTEXT && (mode & XXBYTE_VBA_MODE_64BIT)) {
                     const char *t2 = token(p, &n);
-                    if (!n || !parse_number(t2, n, 8, &v)) return xc_error(ctx, "64-bit VBA7 context needs a second 32-bit word");
+                    if (!n || !parse_number(t2, n, 8, &v)) VBA_FAIL("64-bit VBA7 context needs a second 32-bit word");
                     out32(&o, v);
                     p = t2 + n;
                 }
@@ -472,7 +479,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
             default: { /* STRING, LABELS, BYTES */
                 uint32_t length;
                 size_t len_at, count = 0;
-                if (!n || !parse_number(t, n, 4, &length)) return xc_error(ctx, "byte count expected");
+                if (!n || !parse_number(t, n, 4, &length)) VBA_FAIL("byte count expected");
                 p = t + n;
                 len_at = o.n;
                 out16(&o, length);
@@ -480,7 +487,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                 if (!exact && kinds[k] == XXBYTE_VBA_KIND_STRING && n && t[0] == '"') {
                     /* the string is the last operand: it runs to the last quote */
                     n = (size_t)(strrchr(t, '"') - t) + 1;
-                    if (n < 2 || !parse_string(t, n, &o, &count)) return xc_error(ctx, "invalid VBA string");
+                    if (n < 2 || !parse_string(t, n, &o, &count)) VBA_FAIL("invalid VBA string");
                     p = t + n;
                 } else if (!exact && kinds[k] == XXBYTE_VBA_KIND_LABELS) {
                     const char *q = skip_ws(p);
@@ -489,7 +496,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                         int type;
                         while (*e && *e != ',') ++e;
                         while (e > q && (e[-1] == ' ' || e[-1] == '\t')) --e;
-                        if (!parse_name(mode, q, (size_t)(e - q), &v, &type) || type >= 0) return xc_error(ctx, "label identifier expected");
+                        if (!parse_name(mode, q, (size_t)(e - q), &v, &type) || type >= 0) VBA_FAIL("label identifier expected");
                         out16(&o, v);
                         count += 2;
                         q = skip_ws(e);
@@ -508,7 +515,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                         p = t2 + n;
                     }
                 }
-                if (count != length) return xc_error(ctx, "byte count 0x%04X does not match %u data bytes", (unsigned)length, (unsigned)count);
+                if (count != length) VBA_FAIL("byte count 0x%04X does not match %u data bytes", (unsigned)length, (unsigned)count);
                 if (length & 1u) {
                     uint8_t z = 0;
                     out_bytes(&o, &z, 1);
