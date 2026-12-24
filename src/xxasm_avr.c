@@ -99,6 +99,7 @@ static int xa_parse(xc_context *ctx, const char *source, xa_operand *op)
     char t[XA_TEXT], lower[XA_TEXT];
     size_t i;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "AVR operand too long"); /* not silently truncated */
     xa_copy(t, sizeof(t), source);
     xc_trim(t);
     if (!t[0]) return xc_error(ctx, "empty AVR operand");
@@ -300,8 +301,9 @@ int xc_encode_avr(xc_context *ctx, const xc_instruction *instruction)
     if ((!strcmp(name, "brbs") || !strcmp(name, "brbc") || !strcmp(name, "bset") || !strcmp(name, "bclr")) && count >= 1) {
         bool branch = name[1] == 'r';
         if (count != (branch ? 2u : 1u)) return xc_error(ctx, "%s: %u operands expected", name, branch ? 2u : 1u);
-        if (ops[0].kind != XA_NUM || ops[0].unresolved || ops[0].value < 0 || ops[0].value > 7) return xc_error(ctx, "%s: SREG bit 0-7 expected", name);
-        strcpy(name, (!strcmp(name, "brbs") ? brbs : !strcmp(name, "brbc") ? brbc : !strcmp(name, "bset") ? bset : bclr)[ops[0].value]);
+        /* a forward-referenced bit is unknown only in the layout pass (every choice is 2 bytes) */
+        if (ops[0].kind != XA_NUM || (!ops[0].unresolved && (ops[0].value < 0 || ops[0].value > 7))) return xc_error(ctx, "%s: SREG bit 0-7 expected", name);
+        strcpy(name, (!strcmp(name, "brbs") ? brbs : !strcmp(name, "brbc") ? brbc : !strcmp(name, "bset") ? bset : bclr)[ops[0].unresolved ? 0 : ops[0].value]);
         if (branch) ops[0] = ops[1];
         count -= 1;
     }

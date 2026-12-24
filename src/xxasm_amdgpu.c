@@ -242,6 +242,8 @@ static uint32_t xg_literals(const char *s, uint32_t *out)
     if (tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
         unsigned long long v = strtoull(tok, &end, 16);
         if (!*end) out[k++] = (uint32_t)v;
+        /* 16-bit operands print a literal with high bits set as its low half in hex ("0x0" is not the inline 0) */
+        if (!*end && v < 0x10000u) out[k++] = (uint32_t)v | 0x10000u;
         return k;
     }
     {
@@ -415,9 +417,14 @@ static int xg_brute(xg_state *st, const uint16_t *t, uint32_t field)
             return 1;
         }
     }
-    /* a value that prints nothing */
+    /* a value that prints nothing: the current one, one bit changed (keeping what a printer sharing
+     * the field chose), then any */
     xg_set(st, field, cur);
     if (!xg_item(st, t, text, sizeof(text))) return 1;
+    for (v = 0; *t == CDISASM_AMDGPU_T_SPECIAL && v < w; ++v) {
+        xg_set(st, field, cur ^ (1u << v));
+        if (!xg_item(st, t, text, sizeof(text))) return 1;
+    }
     for (v = 0; v < (1u << w); ++v) {
         xg_set(st, field, v);
         if (!xg_item(st, t, text, sizeof(text))) return 1;

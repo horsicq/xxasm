@@ -70,6 +70,7 @@ static int xs_parse(xc_context *ctx, const char *source, xs_operand *op)
     char t[XS_TEXT], s[XS_TEXT];
     size_t i;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "MCS-51 operand too long");
     xs_copy(t, sizeof(t), source);
     xc_trim(t);
     if (!*t) return xc_error(ctx, "empty MCS-51 operand");

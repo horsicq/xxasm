@@ -364,6 +364,7 @@ static int parse_int(const spv_tok *t, uint64_t *v, int *neg)
         x = x * (uint64_t)base + (uint64_t)d;
         any = 1;
     }
+    if (*neg && x > (UINT64_C(1) << 63)) return 0; /* below INT64_MIN */
     *v = x;
     return any;
 }
@@ -492,7 +493,7 @@ static int put_number(spv_asm *a, uint32_t type_id, int all)
             if (t->p[0] == '%' && all) return 1;
             if (!parse_int(t, &v, &neg)) return xc_error(a->ctx, "invalid literal '%.*s'", (int)t->n, t->p);
             ++a->at;
-            if (neg) v = (uint64_t)(-(int64_t)v);
+            if (neg) v = (uint64_t)0 - v;
             if ((hex_digits_only(t, &digits) && digits > 8) || (!neg && v > 0xFFFFFFFFull)) {
                 if (!put(a, (uint32_t)v, 0) || !put(a, (uint32_t)(v >> 32), 0)) return 0;
             } else if (!put(a, (uint32_t)v, 0)) return 0;
@@ -511,7 +512,7 @@ static int put_number(spv_asm *a, uint32_t type_id, int all)
         t = next_tok(a);
         if (!t || !parse_int(t, &v, &neg)) return xc_error(a->ctx, "expected an integer literal%s%.*s", t ? " at " : "", t ? (int)t->n : 0, t ? t->p : "");
         ++a->at;
-        if (neg) v = (uint64_t)(-(int64_t)v);
+        if (neg) v = (uint64_t)0 - v;
         if (words == 1 && v > 0xFFFFFFFFull && !(neg && (int64_t)v >= INT32_MIN))
             return xc_error(a->ctx, "literal does not fit 32 bits");
         if (!put(a, (uint32_t)v, 0)) return 0;
@@ -634,7 +635,7 @@ static int put_one(spv_asm *a, const xxbyte_spirv_operand_desc *d, int depth)
         case XXBYTE_SPIRV_OPKIND_EXT_SET: return put_id_tok(a, NULL);
         case XXBYTE_SPIRV_OPKIND_LITERAL:
             if (!t || !parse_int(t, &v, &neg)) return xc_error(a->ctx, "expected an integer literal%s%.*s", t ? ", not " : "", t ? (int)t->n : 0, t ? t->p : "");
-            if (neg) v = (uint64_t)(-(int64_t)v);
+            if (neg) v = (uint64_t)0 - v;
             if (v > 0xFFFFFFFFull && !(neg && (int64_t)v >= INT32_MIN)) return xc_error(a->ctx, "literal does not fit 32 bits");
             ++a->at;
             return put(a, (uint32_t)v, 0);

@@ -85,6 +85,7 @@ static int xt_parse(xc_context *ctx, const char *source, bool sr, xt_operand *op
     uint64_t v = 0;
     size_t i;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "Xtensa operand too long"); /* not silently truncated */
     xt_copy(t, sizeof(t), source);
     s = xc_trim(t);
     if (!s[0]) return xc_error(ctx, "empty Xtensa operand");
@@ -181,8 +182,9 @@ static int xt_operand_put(uint32_t form_id, uint32_t *word, const cdisasm_xtensa
     }
     v = op->value;
     switch (spec->encoding) {
-        case CDISASM_XTENSA_ENC_IMM: raw = v - spec->field.bias; break;
-        case CDISASM_XTENSA_ENC_NEG: raw = spec->field.bias - v; break;
+        /* unsigned: no signed overflow for values near INT64_MIN/MAX (xt_put rejects the wrapped value) */
+        case CDISASM_XTENSA_ENC_IMM: raw = (int64_t)((uint64_t)v - (uint64_t)(int64_t)spec->field.bias); break;
+        case CDISASM_XTENSA_ENC_NEG: raw = (int64_t)((uint64_t)(int64_t)spec->field.bias - (uint64_t)v); break;
         case CDISASM_XTENSA_ENC_B4CONST:
         case CDISASM_XTENSA_ENC_B4CONSTU:
             table = cdisasm_xtensa_b4const(spec->encoding == CDISASM_XTENSA_ENC_B4CONSTU);

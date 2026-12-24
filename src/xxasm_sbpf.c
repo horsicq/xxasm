@@ -33,6 +33,20 @@
 
 #define SB_SLOT 8u
 
+/* A decimal slot number 0 .. 2^61-1 (its byte address fits 64 bits). */
+static int sb_slot_number(const char *t, int64_t *slot)
+{
+    uint64_t v = 0;
+    if (!isdigit((unsigned char)*t)) return 0;
+    for (; isdigit((unsigned char)*t); ++t) {
+        v = v * 10u + (uint64_t)(*t - '0');
+        if (v > UINT64_MAX / SB_SLOT) return 0;
+    }
+    if (*t) return 0;
+    *slot = (int64_t)v;
+    return 1;
+}
+
 static int sb_ieq(const char *a, const char *b)
 {
     for (; *a && *b; ++a, ++b)
@@ -141,7 +155,7 @@ static int sb_target(xc_context *ctx, char *text, int64_t *slot)
             while (isdigit((unsigned char)*d)) ++d;
             if (!*d) {
                 ctx->unresolved = false;
-                *slot = (int64_t)strtoull(t + 4, NULL, 10);
+                if (!sb_slot_number(t + 4, slot)) return xc_error(ctx, "sBPF: target %s out of range", t);
                 return 1;
             }
         }
@@ -300,8 +314,9 @@ int xc_encode_sbpf(xc_context *ctx, const char *name, char *text, uint8_t **byte
             if (!strncmp(t, "function_", 9) && *d) {
                 while (isdigit((unsigned char)*d)) ++d;
             }
-            if (!strncmp(t, "function_", 9) && t[9] && !*d) slot = (int64_t)strtoull(t + 9, NULL, 10);
-            else if (!sb_target(ctx, t, &slot)) return 0;
+            if (!strncmp(t, "function_", 9) && t[9] && !*d) {
+                if (!sb_slot_number(t + 9, &slot)) return xc_error(ctx, "sBPF: %s out of range", t);
+            } else if (!sb_target(ctx, t, &slot)) return 0;
             imm = (int32_t)sb_pc_key((uint64_t)slot);
         }
     } else if (!strcmp(mnemonic, "callx")) {

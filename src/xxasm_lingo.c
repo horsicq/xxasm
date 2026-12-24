@@ -160,7 +160,7 @@ int xc_encode_lingo(xc_context *ctx, const char *name, char *text, uint8_t **byt
         p = s + len + 1;
         if (s == name + 1 && !*p) p = text;
         while (*p == ' ' || *p == '\t') ++p;
-        base = (int64_t)ctx->pc - pos;
+        base = (int64_t)(ctx->pc - (uint64_t)pos); /* addresses wrap as uint64_t */
         have_pos = 1;
         len = 0;
         while (p[len] && p[len] != ' ' && p[len] != '\t') ++len;
@@ -208,7 +208,7 @@ int xc_encode_lingo(xc_context *ctx, const char *name, char *text, uint8_t **byt
                 *e = 0;
                 while (*s == ' ') ++s;
                 if (!parse_int(s, &target)) return xc_error(ctx, "invalid branch target '[%s]'", s);
-                if (have_pos) target += base;
+                if (have_pos) target = (int64_t)((uint64_t)target + (uint64_t)base);
             } else {
                 uint64_t v = 0;
                 ctx->unresolved = false;
@@ -216,7 +216,7 @@ int xc_encode_lingo(xc_context *ctx, const char *name, char *text, uint8_t **byt
                 target = (int64_t)v;
                 if (ctx->unresolved && !ctx->final) target = (int64_t)ctx->pc;
             }
-            value = op == XXBYTE_LINGO_ENDREPEAT ? (int64_t)ctx->pc - target : target - (int64_t)ctx->pc;
+            value = (int64_t)(op == XXBYTE_LINGO_ENDREPEAT ? ctx->pc - (uint64_t)target : (uint64_t)target - ctx->pc);
             if (!width && !(op != XXBYTE_LINGO_ENDREPEAT && value >= 0 && value <= 0xFFFF) && !fits((uint32_t)op, 1, value) && !fits((uint32_t)op, 2, value))
                 value = (int64_t)(int32_t)(uint32_t)(uint64_t)value; /* the 32-bit position ProjectorRays prints */
             else if (width == 4)

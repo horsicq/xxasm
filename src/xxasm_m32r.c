@@ -99,6 +99,7 @@ static int xm_value(xc_context *ctx, const char *text, int64_t *value, bool *unr
     bool saved = ctx->unresolved;
     uint64_t v = 0;
     uint32_t reg;
+    if (strlen(text) >= sizeof(t)) return xc_error(ctx, "M32R operand too long") - 1;
     xm_copy(t, sizeof(t), text);
     xc_trim(t);
     if (!t[0] || t[0] == '@' || xm_register(t[0] == '#' ? t + 1 : t, &reg) || xm_accumulator(t, &reg) || xm_control(t, &reg)) return 0;
@@ -127,6 +128,7 @@ static int xm_put(xc_context *ctx, uint32_t kind, const char *text, uint64_t pc,
     int64_t v = 0;
     bool unres = false;
     int r;
+    if (strlen(text) >= sizeof(t)) return xc_error(ctx, "M32R operand too long") - 1;
     xm_copy(t, sizeof(t), text);
     xc_trim(t);
     switch (kind) {
@@ -226,7 +228,7 @@ static int xm_put(xc_context *ctx, uint32_t kind, const char *text, uint64_t pc,
         case CDISASM_M32R_OPK_DISP16B:
         case CDISASM_M32R_OPK_DISP24: {
             uint64_t base = kind == CDISASM_M32R_OPK_DISP8 ? (pc & ~UINT64_C(3)) : pc;
-            int64_t d = xm_sext32(v - (int64_t)(uint32_t)base);
+            int64_t d = xm_sext32((int64_t)((uint64_t)v - (uint32_t)base));
             int bits = kind == CDISASM_M32R_OPK_DISP8 ? 8 : kind == CDISASM_M32R_OPK_DISP16B ? 16 : 24;
             if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX || (d & 3)) return 0;
             d /= 4;

@@ -134,7 +134,8 @@ static int xv_put(const cdisasm_v850_expr *e, uint64_t *word, int64_t value, boo
     int64_t raw;
     if (e->is_const) return unresolved || value == e->bias;
     if (unresolved) value = e->bias; /* placeholder */
-    value -= e->bias;
+    /* unsigned: the operand can be any 64-bit number; a wrapped result is far outside every field */
+    value = (int64_t)((uint64_t)value - (uint64_t)(int64_t)e->bias);
     if (e->scale != 1) {
         if (value % e->scale) return 0;
         value /= e->scale;

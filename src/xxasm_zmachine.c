@@ -183,7 +183,11 @@ static int zm_text(zm_asm *a, char *t, uint16_t **words, size_t *count)
                 else if (e == '{') {
                     unsigned long v = 0;
                     size_t k = i + 1;
-                    while (k + 1 < n && isdigit((unsigned char)t[k])) v = v * 10u + (unsigned long)(t[k++] - '0');
+                    /* saturate above 1023 so that long digit strings cannot wrap */
+                    while (k + 1 < n && isdigit((unsigned char)t[k])) {
+                        if (v <= 1023u) v = v * 10u + (unsigned long)(t[k] - '0');
+                        ++k;
+                    }
                     if (k == i + 1 || k + 1 >= n || t[k] != '}' || v > 1023) {
                         xx_mem_free(z);
                         return xc_error(a->ctx, "%s: bad \\{N} escape", a->name);

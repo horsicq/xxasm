@@ -298,7 +298,7 @@ static int xz_relative(xc_context *ctx, xz_encoding *e, uint32_t kind, const cdi
         return 1;
     }
     if (kind == CDISASM_Z8000_OP_REL16) {
-        d = op->value - (int64_t)(ctx->pc + 4u);
+        d = (int64_t)((uint64_t)op->value - (ctx->pc + 4u)); /* no signed overflow on huge values */
         if (d < -32768 || d > 32767) {
             *why = "relative target out of range";
             return 0;
@@ -307,7 +307,7 @@ static int xz_relative(xc_context *ctx, xz_encoding *e, uint32_t kind, const cdi
         e->addr_words = 1;
         return 1;
     }
-    d = op->value - (int64_t)(ctx->pc + 2u);
+    d = (int64_t)((uint64_t)op->value - (ctx->pc + 2u));
     if (d & 1) {
         *why = "relative target is odd";
         return 0;
@@ -435,7 +435,7 @@ static int xz_try(xc_context *ctx, uint32_t id, xz_operand *ops, size_t count, u
                 uint32_t width = s->field.width;
                 if (op->kind != XZ_IMM) return 0;
                 if (op->unresolved) e.unresolved = true, v = s->kind == CDISASM_Z8000_OP_IMF1 ? 1 : 0;
-                if (s->kind == CDISASM_Z8000_OP_IMF1) v -= 1;
+                if (s->kind == CDISASM_Z8000_OP_IMF1) v = v < 1 ? -1 : v - 1; /* -1: out of range, no signed overflow */
                 if (s->kind == CDISASM_Z8000_OP_SHR) {
                     if (!xz_fits(v, width)) {
                         *why = "shift count out of range";

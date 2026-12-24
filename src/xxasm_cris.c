@@ -117,6 +117,7 @@ static int xr_value(xc_context *ctx, const char *text, int64_t *value, bool *unr
     char t[XR_TEXT];
     bool saved = ctx->unresolved;
     uint64_t v = 0;
+    if (strlen(text) >= sizeof(t)) return xc_error(ctx, "CRIS operand too long") - 1;
     xr_copy(t, sizeof(t), text);
     xc_trim(t);
     if (!t[0] || t[0] == '[' || xr_any_register(ctx, t)) return 0;
@@ -233,7 +234,7 @@ static int xr_prefix(xc_context *ctx, char *e, xr_mem *m)
                 bool unres = false;
                 int r = xr_value(ctx, rest, &v, &unres), hex = rest[0] == '0' && (rest[1] == 'x' || rest[1] == 'X');
                 if (r <= 0) return r;
-                if (sign == '-') v = -v;
+                if (sign == '-') v = (int64_t)(0u - (uint64_t)v); /* INT64_MIN stays out of range */
                 if (unres) m->unresolved = true, v = 0, hex = 1;
                 if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX) return 0;
                 if (!hex && v >= -128 && v <= 127) {
@@ -274,6 +275,7 @@ static int xr_mem_parse(xc_context *ctx, const char *text, xr_mem *m)
     size_t n;
     int depth = 0;
     memset(m, 0, sizeof(*m));
+    if (strlen(text) >= sizeof(t)) return xc_error(ctx, "CRIS operand too long") - 1;
     xr_copy(t, sizeof(t), text);
     in = xc_trim(t);
     n = strlen(in);
@@ -448,13 +450,13 @@ static int xr_try(xc_context *ctx, uint32_t id, char **ops, size_t count, uint64
                         field = (uint32_t)v, uses = 0x000Fu;
                         break;
                     case CDISASM_CRIS_OPK_BR8: {
-                        int64_t d = (int64_t)(int32_t)(uint32_t)(v - (int64_t)pc - (cpu == 2 ? 0 : 2));
+                        int64_t d = (int64_t)(int32_t)(uint32_t)((uint64_t)v - pc - (cpu == 2 ? 0u : 2u));
                         if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX || (d & 1) || d < -256 || d > 254) return 0;
                         field = ((uint32_t)d & 0xFEu) | (d < 0 ? 1u : 0u), uses = 0x00FFu;
                         break;
                     }
                     case CDISASM_CRIS_OPK_BR16: {
-                        int64_t d = (int64_t)(int32_t)(uint32_t)(v - (int64_t)pc - (cpu == 2 ? 0 : 4));
+                        int64_t d = (int64_t)(int32_t)(uint32_t)((uint64_t)v - pc - (cpu == 2 ? 0u : 4u));
                         if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX || d < -32768 || d > 32767) return 0;
                         xr_le16(imm, (uint32_t)d);
                         imm_size = 2;
@@ -462,11 +464,11 @@ static int xr_try(xc_context *ctx, uint32_t id, char **ops, size_t count, uint64
                     }
                     case CDISASM_CRIS_OPK_BR32:
                         if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX) return 0;
-                        xr_le32(imm, (uint32_t)(v - (int64_t)pc));
+                        xr_le32(imm, (uint32_t)((uint64_t)v - pc));
                         imm_size = 4;
                         break;
                     case CDISASM_CRIS_OPK_LAPCQ: {
-                        int64_t d = (int64_t)(int32_t)(uint32_t)(v - (int64_t)pc);
+                        int64_t d = (int64_t)(int32_t)(uint32_t)((uint64_t)v - pc);
                         if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX || (d & 1) || d < 0 || d > 30) return 0;
                         field = (uint32_t)d / 2u, uses = 0x000Fu;
                         break;

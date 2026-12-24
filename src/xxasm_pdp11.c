@@ -176,6 +176,7 @@ static int xp_relative(xc_context *ctx, xp_encoding *e, uint64_t target, bool un
 {
     int64_t d = (int64_t)(int32_t)(uint32_t)(target - (ctx->pc + 2u * (e->words + 1u)));
     if (unresolved) d = 0;
+    else if (target > 0xFFFFFFFFu && ((int64_t)target >= 0 || (int64_t)target < -(int64_t)0x80000000)) return xc_error(ctx, "PDP-11: PC-relative target out of range");
     else if (d < -0x8000 || d > 0xFFFF) return xc_error(ctx, "PDP-11: PC-relative target out of range");
     return xp_extension(ctx, e, (uint16_t)d);
 }
@@ -340,6 +341,7 @@ int xc_encode_pdp11(xc_context *ctx, const xc_instruction *instruction)
                 d = (int64_t)(int32_t)(uint32_t)(v - (ctx->pc + 2u));
                 if (kind == CDISASM_PDP11_KIND_SOB) d = -d;
                 if (e.unresolved && !before) d = 0;
+                else if (v > 0xFFFFFFFFu && ((int64_t)v >= 0 || (int64_t)v < -(int64_t)0x80000000)) d = 1; /* beyond 32 bits: out of range, not wrapped */
                 if ((d & 1) || (kind == CDISASM_PDP11_KIND_BRANCH ? (d < -256 || d > 254) : (d < 0 || d > 126))) {
                     if (ctx->final) return xc_error(ctx, "%s: branch target out of range", name);
                     d = 0;

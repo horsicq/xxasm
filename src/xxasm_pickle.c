@@ -365,7 +365,8 @@ static int int_decimal(xc_context *ctx, const pk_value *v, pk_out *o)
         size_t used = 0;
         char *digits;
         size_t nd = 0;
-        w = (uint32_t *)xx_mem_calloc(v->ndigits / 8 + 2, sizeof(uint32_t));
+        /* n hex digits need n * log10(16) / 9 = 0.134 n limbs (n / 8 was too few past ~230 digits) */
+        w = (uint32_t *)xx_mem_calloc(v->ndigits / 7 + 2, sizeof(uint32_t));
         if (!w) return xc_error(ctx, "out of memory");
         for (i = 0; i < v->ndigits; ++i) {
             uint64_t carry = hexv((unsigned char)v->digits[i]);

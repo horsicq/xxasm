@@ -119,6 +119,7 @@ static int xl_parse(xc_context *ctx, const char *source, xl_operand *op)
     bool saved = ctx->unresolved;
     uint64_t v = 0;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "LoongArch operand too long");
     xl_copy(t, sizeof(t), source);
     xc_trim(t);
     if (!t[0]) return xc_error(ctx, "empty LoongArch operand");
@@ -140,7 +141,7 @@ static int xl_parse(xc_context *ctx, const char *source, xl_operand *op)
 /* Writes value into a field; 0 when the field cannot hold it exactly. */
 static int xl_put(uint32_t *word, const cdisasm_loongarch_field *f, int64_t value)
 {
-    uint64_t v = (uint64_t)(value - f->bias), rebuilt = 0;
+    uint64_t v = (uint64_t)value - (uint64_t)(int64_t)f->bias, rebuilt = 0; /* wrapping: no signed overflow */
     unsigned i;
     if (!f->segment_count) return value == f->bias;
     for (i = 0; i < f->segment_count; ++i) {

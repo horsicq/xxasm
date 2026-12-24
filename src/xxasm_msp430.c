@@ -110,6 +110,7 @@ static int xm_parse(xc_context *ctx, const char *source, xm_operand *op)
     char t[XM_TEXT];
     size_t n;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "MSP430 operand too long"); /* not silently truncated */
     xm_copy(t, sizeof(t), source);
     xc_trim(t);
     n = strlen(t);

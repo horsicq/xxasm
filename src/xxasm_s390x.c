@@ -94,9 +94,10 @@ static int xs_register(const char *t, xs_part *p)
 static int xs_part_parse(xc_context *ctx, const char *text, xs_part *p)
 {
     char t[XS_TEXT];
+    memset(p, 0, sizeof(*p));
+    if (strlen(text) >= sizeof(t)) return xc_error(ctx, "s390x operand too long");
     xs_copy(t, sizeof(t), text);
     xc_trim(t);
-    memset(p, 0, sizeof(*p));
     if (!t[0]) return 1;
     if (t[0] == '%') return xs_register(t, p) ? 1 : xc_error(ctx, "invalid s390x register '%s'", t);
     p->kind = XS_NUM;
@@ -109,6 +110,7 @@ static int xs_parse(xc_context *ctx, const char *source, xs_operand *op)
     char t[XS_TEXT];
     size_t n;
     memset(op, 0, sizeof(*op));
+    if (strlen(source) >= sizeof(t)) return xc_error(ctx, "s390x operand too long");
     xs_copy(t, sizeof(t), source);
     xc_trim(t);
     n = strlen(t);
@@ -155,7 +157,7 @@ static int xs_parse(xc_context *ctx, const char *source, xs_operand *op)
 /* Writes value into a field; 0 when the field cannot hold it exactly. */
 static int xs_put(uint64_t *bits, unsigned length, const cdisasm_s390x_field *f, int64_t value)
 {
-    uint64_t v = (uint64_t)(value - f->bias), rebuilt = 0;
+    uint64_t v = (uint64_t)value - (uint64_t)(int64_t)f->bias, rebuilt = 0; /* wrapping: no signed overflow */
     unsigned i, width = 8u * length;
     if (!f->segment_count) return value == f->bias;
     for (i = 0; i < f->segment_count; ++i) {

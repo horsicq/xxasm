@@ -155,6 +155,7 @@ static int xs_eval(xs_state *st, const char *source, int64_t *out)
     char text[XS_TEXT], out_text[XS_TEXT];
     uint64_t v;
     bool saved = st->ctx->unresolved;
+    if (strlen(source) >= sizeof(text)) return xc_error(st->ctx, "SPARC operand too long"); /* not silently truncated */
     xs_copy(text, sizeof(text), source);
     for (;;) {
         char *pct = NULL, *p;
@@ -342,7 +343,7 @@ static int xs_address(xs_state *st, const char **p, int brackets, int immediate,
             bool before = st->unresolved;
             st->unresolved = false;
             if (!xs_eval(st, q + 1, &v)) return 0;
-            v = -v;
+            v = (int64_t)(0 - (uint64_t)v); /* no signed overflow for -INT64_MIN (rejected by the range check) */
             if (!xs_fit_signed(st, v, -4096, 4095)) return 0;
             st->unresolved = st->unresolved || before;
             xs_field(st, 14, 5, r1);
@@ -559,6 +560,10 @@ static int xs_segment(xs_state *st, const unsigned char *seg, const unsigned cha
                 r = xs_placeholder(st, ph, &p);
                 if (r <= 0) return r;
             } else {
+                if (strlen(p) >= sizeof(part)) {
+                    xc_error(st->ctx, "SPARC operand too long"); /* not silently truncated */
+                    return -1;
+                }
                 xs_copy(part, sizeof(part), p);
                 q = xc_trim(part);
                 r = xs_placeholder(st, ph, &q);

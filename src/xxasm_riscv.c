@@ -771,7 +771,7 @@ static int xr_li(xc_context *ctx, const xr_operand *rd, int64_t value, bool rv64
     {
         uint64_t hi52 = ((uint64_t)value + 0x800u) >> 12; /* the arithmetic shift of value + 0x800 */
         unsigned shift = 12;
-        if ((((uint64_t)value + 0x800u) >> 63) & 1u) hi52 |= ~(~UINT64_C(0) >> 12); /* wrapping sum, no signed overflow */
+        if (value < -0x800) hi52 |= ~(~UINT64_C(0) >> 12); /* value + 0x800 < 0, without the signed overflow near INT64_MAX */
         while (!(hi52 & 1u)) {
             hi52 = (uint64_t)((int64_t)hi52 >> 1);
             ++shift;

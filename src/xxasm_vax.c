@@ -224,6 +224,10 @@ static int xv_immediate(xc_context *ctx, xv_encoding *e, char *t, char prefix, c
     }
     if (!unresolved && !xv_fits(v, size)) return xc_error(ctx, "VAX: immediate out of range for a %u-byte operand", (unsigned)size);
     if (!xv_put(ctx, e, 0x8F, 1)) return 0;
+    if (size > 8 && nd) {
+        /* a plain hexadecimal number is positive: zero-extended, as gas does ("$0x8000000000000000") */
+        return xv_put(ctx, e, v, 8) && xv_put(ctx, e, 0, size - 8);
+    }
     return xv_put(ctx, e, v, size);
 }
 
@@ -233,6 +237,7 @@ static int xv_displacement(xc_context *ctx, xv_encoding *e, uint8_t reg, bool de
     static const size_t sizes[3] = {1, 2, 4};
     size_t want = xv_disp_size(prefix), k;
     if (prefix && !want) return xc_error(ctx, "VAX: %c^ does not apply to a displacement", prefix);
+    if (pc_target && !unresolved && !xv_fits(v, 4)) return xc_error(ctx, "VAX: PC-relative target out of range (32-bit address)");
     for (k = 0; k < 3; ++k) {
         size_t n = sizes[k];
         int64_t d;
@@ -283,6 +288,7 @@ static int xv_operand(xc_context *ctx, xv_encoding *e, const char *source, const
         size_t size = slot->type == CDISASM_VAX_TYPE_BYTE ? 1u : 2u;
         int64_t d;
         if (!xv_eval(ctx, t, &v, &unresolved)) return 0;
+        if (!unresolved && !xv_fits(v, 4)) return xc_error(ctx, "VAX: branch target out of range (32-bit address)");
         d = (int64_t)(int32_t)(uint32_t)(v - (ctx->pc + e->size + size));
         if (unresolved) {
             e->unresolved = true;

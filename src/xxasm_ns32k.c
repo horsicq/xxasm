@@ -175,7 +175,8 @@ static int xn_parse_gen(xc_context *ctx, const char *source, xn_gen *g)
             /* r0[r0:s][rN:t]: a scaled index as the base of a scaled index */
             uint8_t reg;
             bool f;
-            if (r1 != 0 || !xn_register(t, &reg, &f) || reg != 0) return 0;
+            if (r1 != 0 || !xn_register(t, &reg, &f) || reg != 0)
+                return xc_error(ctx, "invalid NS32000 operand '%s' (a scaled index as a base is only r0[r0:s][rN:t])", source);
             g->nested = m1;
             g->freg = f;
             g->rreg = !f;
@@ -246,6 +247,8 @@ static int xn_parse_gen(xc_context *ctx, const char *source, xn_gen *g)
     /* a bare expression: PC-relative, the target address */
     g->mode = CDISASM_NS32K_MODE_PC;
     if (!xn_eval(ctx, t, &g->disp1, &g->unresolved, &g->symbolic)) return 0;
+    if (!g->unresolved && (g->disp1 < -(INT64_C(1) << 31) || g->disp1 > INT64_C(0xFFFFFFFF)))
+        return xc_error(ctx, "NS32000 address out of range (32 bits) in '%s'", source);
     g->disp1 = g->unresolved ? 0 : (int64_t)(int32_t)(uint32_t)((uint64_t)g->disp1 - ctx->pc); /* addresses are 32 bits */
     return 1;
 }
@@ -515,6 +518,11 @@ static int xn_try(xc_context *ctx, uint32_t id, char **texts, size_t count, uint
             case CDISASM_NS32K_OP_MOVMLEN:
                 if (!xn_eval(ctx, text, &v, &unres, &sym)) return -1;
                 if (unres) unresolved = true;
+                if (!unres && (s->kind == CDISASM_NS32K_OP_PCREL || s->kind == CDISASM_NS32K_OP_MOVMLEN) &&
+                    (v < -(INT64_C(1) << 31) || v > INT64_C(0xFFFFFFFF))) {
+                    *why = s->kind == CDISASM_NS32K_OP_PCREL ? "branch target out of range (32 bits)" : "movm/cmpm length out of range";
+                    return 0;
+                }
                 if (s->kind == CDISASM_NS32K_OP_PCREL) v = unres ? 0 : (int64_t)(int32_t)(uint32_t)((uint64_t)v - ctx->pc);
                 if (s->kind == CDISASM_NS32K_OP_MOVMLEN) v = (v - 1) * (int64_t)xn_size[s->type];
                 want_value[i] = 1;
