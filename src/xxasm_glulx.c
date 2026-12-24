@@ -123,8 +123,9 @@ static int gl_operand_parse(xc_context *ctx, const char *name, char *t, char rol
         inner = xc_trim(t + 1);
         if ((inner[0] == 'r' || inner[0] == 'R') && (inner[1] == 'a' || inner[1] == 'A') && (inner[2] == 'm' || inner[2] == 'M')) {
             char *p = xc_trim(inner + 3);
-            if (*p != '+') return xc_error(ctx, "%s: expected [ram+offset]", name);
-            return gl_unsigned(ctx, name, xc_trim(p + 1), w, 13, op);
+            if (*p == '+') return gl_unsigned(ctx, name, xc_trim(p + 1), w, 13, op);
+            /* "[ram]" alone is incomplete; "[ramtop]" etc. is a symbol */
+            if (!*p) return xc_error(ctx, "%s: expected [ram+offset]", name);
         }
         return gl_unsigned(ctx, name, inner, w, 5, op);
     }

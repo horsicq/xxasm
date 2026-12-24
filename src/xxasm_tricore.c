@@ -158,25 +158,35 @@ static int xt_put(uint32_t *word, const cdisasm_tricore_field *f, int64_t value,
     return mod32 ? ((rebuilt ^ v) & 0xFFFFFFFFu) == 0 : rebuilt == v;
 }
 
+/* Bits a field occupies in the instruction. */
+static uint32_t xt_field_bits(const cdisasm_tricore_field *f)
+{
+    uint32_t bits = 0;
+    unsigned i;
+    for (i = 0; i < f->segment_count; ++i) bits |= (uint32_t)(((UINT64_C(1) << f->segment[i].width) - 1u) << f->segment[i].pos);
+    return bits;
+}
+
 /* 1 encoded, 0 not this form (why set) */
 static int xt_try(xc_context *ctx, uint32_t id, const xt_operand *ops, const char **why)
 {
     const cdisasm_tricore_form *form = &cdisasm_tricore_forms()[id];
     const cdisasm_tricore_form_operand *specs = cdisasm_tricore_form_operands();
     uint64_t address = ctx->pc;
-    uint32_t word = 0, i;
+    uint32_t word = 0, used = 0, i;
     uint8_t code[4];
     cdisasm_tricore_instruction decoded;
     for (i = 0; i < form->operand_count; ++i) {
         const cdisasm_tricore_form_operand *spec = &specs[form->operand_id[i]];
         const xt_operand *op = &ops[i];
+        uint32_t part = 0, bits = xt_field_bits(&spec->field);
         int ok;
         if (spec->kind <= CDISASM_TRICORE_OP_P) {
             if (!op->is_reg || op->reg_kind != spec->kind) {
                 *why = "operand of the wrong kind";
                 return 0;
             }
-            ok = xt_put(&word, &spec->field, op->value, 0);
+            ok = xt_put(&part, &spec->field, op->value, 0);
         } else if (op->is_reg) {
             *why = "operand of the wrong kind";
             return 0;
@@ -184,16 +194,25 @@ static int xt_try(xc_context *ctx, uint32_t id, const xt_operand *ops, const cha
             ok = 1;
         } else if (spec->kind == CDISASM_TRICORE_OP_REL) {
             int64_t disp = (int64_t)(int32_t)(uint32_t)((uint64_t)op->value - address);
-            ok = (((uint64_t)op->value >> 32) == 0 || ((uint64_t)op->value >> 31) == UINT64_C(0x1FFFFFFFF)) && xt_put(&word, &spec->field, disp, 0);
+            ok = (((uint64_t)op->value >> 32) == 0 || ((uint64_t)op->value >> 31) == UINT64_C(0x1FFFFFFFF)) && xt_put(&part, &spec->field, disp, 0);
         } else if (spec->kind == CDISASM_TRICORE_OP_UIMM) {
-            ok = (((uint64_t)op->value >> 32) == 0 || ((uint64_t)op->value >> 31) == UINT64_C(0x1FFFFFFFF)) && xt_put(&word, &spec->field, op->value, 1);
+            ok = (((uint64_t)op->value >> 32) == 0 || ((uint64_t)op->value >> 31) == UINT64_C(0x1FFFFFFFF)) && xt_put(&part, &spec->field, op->value, 1);
         } else {
-            ok = xt_put(&word, &spec->field, op->value, 0);
+            ok = xt_put(&part, &spec->field, op->value, 0);
         }
         if (!ok) {
             *why = spec->kind == CDISASM_TRICORE_OP_REL ? "branch target out of range or misaligned" : "operand out of range";
             return 0;
         }
+        /* fields that share bits (st.t: the bit number and the address) must agree */
+        if (!op->unresolved) {
+            if ((part ^ word) & used & bits) {
+                *why = "operands that share encoding bits do not agree";
+                return 0;
+            }
+            used |= bits;
+        }
+        word |= part;
     }
     word = (word & ~form->mask) | form->match;
     code[0] = (uint8_t)word, code[1] = (uint8_t)(word >> 8), code[2] = (uint8_t)(word >> 16), code[3] = (uint8_t)(word >> 24);
