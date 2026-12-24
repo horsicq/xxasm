@@ -75,10 +75,11 @@ newer opcode numbers in versions 13/14, bit 23 of a negative offset in 15+,
 
 - every opcode byte with every type1, four type2 values, 19 16-bit fields,
   14 branch fields and, for instructions with operand words, 11 operand
-  patterns, in every version: the text xxbyte prints must assemble to the
-  same bytes (1,051,288 round trips);
-- all 220 (version, instruction) pairs are among them;
-- 60,000 random word sequences per version, the same check;
+  patterns, in every version: every one xxbyte decodes must assemble from
+  its text to the same bytes;
+- 60,000 random word sequences per version, the same check (half of them
+  with a known opcode byte); with the forms, 1,051,288 round trips;
+- all 220 (version, instruction) pairs must be among them;
 - fixed lines with their bytes, a small program, and rejected input.
 
 The listing xxbyte prints for whole data files is checked against

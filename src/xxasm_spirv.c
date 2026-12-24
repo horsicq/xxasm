@@ -499,7 +499,8 @@ static int put_number(spv_asm *a, uint32_t type_id, int all)
         } while (all);
         return 1;
     }
-    words = (uint32_t)(((uint64_t)width + 31) / 32);
+    words = ((width + 31u) / 32u) & 0xFFFFu; /* as spirv-dis counts them */
+    if (words == 0) return xc_error(a->ctx, "a literal of width %u has no words", (unsigned)width);
     if (kind == XXBYTE_SPIRV_TYPE_INT) {
         if (words == 0 || words > 2) {
             /* spirv-dis prints nothing for these widths: zeros */

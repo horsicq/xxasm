@@ -6,8 +6,8 @@
  * operand kind (the text objdump prints for it) and written into the
  * form's bytes, and an encoding is accepted only when cdisasm decodes the
  * bytes again as the same form. Of the forms that fit, the shortest wins
- * (an ES: form only when an operand says "es:"); see xr_rank for the order
- * of equally long ones (addresses 0xfff00-0xfff1f are both saddr and sfr).
+ * (an ES: form only when an operand says "es:"); of equally long ones the
+ * one rl78-elf-as picks (cdisasm_rl78_form.gas_alt, from probing gas).
  *
  * Syntax, as objdump prints it: "mov a, [hl+4]", "movw ax, es:!0x1234",
  * "btclr 0xffe20.3, $label", "br $!label", "call !!0x12345", "callt [0x84]",
@@ -273,20 +273,12 @@ static int xr_operand(xc_context *ctx, const cdisasm_rl78_form *form, const cdis
     }
 }
 
-/* Order of equally long fitting forms, lower first. Addresses
- * 0xfff00-0xfff1f are both saddr and sfr: rl78-elf-as takes the sfr form
- * of a byte operand and the saddr form of a word operand (saddrp). */
+/* Order of equally long fitting forms, lower first: the form rl78-elf-as
+ * picks for the text (0xfff00-0xfff1f is both saddr and sfr; gas takes the
+ * sfr form of some instructions and the saddr form of others). */
 static int xr_rank(const cdisasm_rl78_form *form)
 {
-    uint32_t i;
-    int rank = 0;
-    for (i = 0; i < form->operand_count; ++i) {
-        uint8_t k = form->operand[i].kind;
-        if (k == CDISASM_RL78_OPK_SADDR) rank += 2;
-        if (k == CDISASM_RL78_OPK_SFRX) rank += 1;
-        if (k == CDISASM_RL78_OPK_SFRP) rank += 3;
-    }
-    return rank;
+    return form->gas_alt;
 }
 
 int xc_encode_rl78(xc_context *ctx, const char *word, const char *text)
