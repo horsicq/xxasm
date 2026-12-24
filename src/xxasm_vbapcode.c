@@ -69,13 +69,6 @@ static void out32(vba_out *o, uint32_t v)
     }
 }
 
-static int ieq(const char *a, const char *b)
-{
-    for (; *a && *b; ++a, ++b)
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-    return *a == *b;
-}
-
 static int ieqn(const char *a, const char *b, size_t n)
 {
     size_t i;
@@ -311,8 +304,9 @@ static int parse_prefix(uint32_t id, const char *s, size_t n)
     return -1;
 }
 
-/* Bytes of a "..." string with \xNN, \" and \\ escapes; UTF-8 above
- * U+007F is written as Latin-1 when it fits. */
+/* Bytes of a "..." string as xxbyte prints it: everything between the
+ * quotes is literal (a '"' or '\\' included) except \xNN; UTF-8 for
+ * U+0080..U+00FF stands for that Latin-1 byte. */
 static int parse_string(const char *s, size_t n, vba_out *o, size_t *count)
 {
     size_t i;
@@ -321,21 +315,14 @@ static int parse_string(const char *s, size_t n, vba_out *o, size_t *count)
     for (i = 1; i + 1 < n; ++i) {
         unsigned char c = (unsigned char)s[i];
         uint8_t b;
-        if (c == '\\' && i + 2 < n) {
-            uint32_t v;
-            if ((s[i + 1] == 'x' || s[i + 1] == 'X') && i + 4 < n && parse_hex(s + i + 2, 2, 2, &v)) {
-                b = (uint8_t)v;
-                i += 3;
-            } else if (s[i + 1] == '"' || s[i + 1] == '\\') {
-                b = (uint8_t)s[i + 1];
-                ++i;
-            } else {
-                b = '\\';
-            }
-        } else if ((c & 0xE0) == 0xC0 && i + 2 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80 && c <= 0xC3) {
+        uint32_t v;
+        if (c == '\\' && i + 4 < n && (s[i + 1] == 'x' || s[i + 1] == 'X') && parse_hex(s + i + 2, 2, 2, &v)) {
+            b = (uint8_t)v;
+            i += 3;
+        } else if ((c == 0xC2 || c == 0xC3) && i + 2 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80) {
             b = (uint8_t)(((c & 0x1F) << 6) | ((unsigned char)s[i + 1] & 0x3F));
             ++i;
-        } else if (c >= 0x80) {
+        } else if (c >= 0x80 || c < 0x20) {
             return 0;
         } else {
             b = c;
@@ -424,7 +411,7 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                     break;
                 }
                 if (!n || !parse_name(mode, t, n, &v, &type)) return xc_error(ctx, "VBA identifier expected (id_XXXX or a built-in name)");
-                if (!exact && id != XXBYTE_VBA_ID_ONERROR && id != XXBYTE_VBA_ID_RESUME && type >= 0) {
+                if (!exact && id != XXBYTE_VBA_ID_RESUME && type >= 0) {
                     if (name_type >= 0 && name_type != type) return xc_error(ctx, "conflicting type suffixes");
                     name_type = type;
                 } else if (exact && type >= 0 && t[0] != '[') {
@@ -491,7 +478,9 @@ int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **
                 out16(&o, length);
                 t = token(p, &n);
                 if (!exact && kinds[k] == XXBYTE_VBA_KIND_STRING && n && t[0] == '"') {
-                    if (!parse_string(t, n, &o, &count)) return xc_error(ctx, "invalid VBA string");
+                    /* the string is the last operand: it runs to the last quote */
+                    n = (size_t)(strrchr(t, '"') - t) + 1;
+                    if (n < 2 || !parse_string(t, n, &o, &count)) return xc_error(ctx, "invalid VBA string");
                     p = t + n;
                 } else if (!exact && kinds[k] == XXBYTE_VBA_KIND_LABELS) {
                     const char *q = skip_ws(p);

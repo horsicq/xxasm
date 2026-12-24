@@ -852,7 +852,7 @@ static int xr_statement(xc_context *ctx, const char *mnemonic, xr_operand *ops, 
         int64_t lo = (int64_t)(((int64_t)((uint64_t)offset << 52)) >> 52);
         uint64_t hi = ((uint64_t)(offset - lo) >> 12) & 0xfffffu;
         const char *rd = !strcmp(name, "call") ? (count == 2 ? ops[0].text : "ra") : !strcmp(name, "tail") ? "t1" : ops[0].text;
-        char text[200];
+        char text[3 * XR_TEXT + 64];
         if (!xr_rv64(&features) || (offset >= INT32_MIN && offset <= INT32_MAX)) {
             if (!strcmp(name, "la") || !strcmp(name, "lla")) {
                 if (count != 2 || ops[0].kind != XR_X) return xc_error(ctx, "%s rd,symbol", name);
