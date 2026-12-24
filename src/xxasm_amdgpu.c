@@ -661,7 +661,10 @@ int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands
 
 int xc_amdgpu_processor_valid(xc_context *ctx)
 {
+    uint32_t first = 0;
     if (!cdisasm_amdgpu_cpu_name((cdisasm_amdgpu_cpu_id)ctx->processor)) return xc_error(ctx, "unknown AMDGPU processor ID 0x%08x", (unsigned)ctx->processor);
+    if (!cdisasm_amdgpu_cpu_forms((cdisasm_amdgpu_cpu_id)ctx->processor, &first))
+        return xc_error(ctx, "AMDGPU %s: no instruction tables in this version (gfx8 to gfx10.3 have them)", cdisasm_amdgpu_cpu_name((cdisasm_amdgpu_cpu_id)ctx->processor));
     return 1;
 }
 
