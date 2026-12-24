@@ -222,7 +222,7 @@ static int xh_token_parse(xc_context *ctx, const cdisasm_h8300_opspec *s, int h8
 
 /* Splits the operand text by the template (after the mnemonic): tokens[] get the token texts
  * (in buf). Literal size marks ":NN" may be missing from the text. 1 matched, 0 not. */
-static int xh_split(const char *tpl, const char *text, char *buf, size_t capacity, char **tokens, uint32_t count)
+static int xh_split(const char *tpl, const char *text, char *buf, size_t capacity, char **tokens, uint32_t count, uint32_t alt)
 {
     size_t at = 0;
     uint32_t k = 0;
@@ -273,14 +273,17 @@ static int xh_split(const char *tpl, const char *text, char *buf, size_t capacit
             } else if (!litlen) {
                 end = q + strlen(q);
             } else {
+                /* the token ends at the (alt-selected: "er-1-er0") occurrence of the next literal outside parentheses */
+                uint32_t skip = k < 2 ? (alt >> (2 * k)) & 3u : 0;
                 for (end = q; *end; ++end) {
-                    if (!depth && !strncmp(end, lit, 1)) {
-                        /* registers end at the first literal; expressions at the first one outside parentheses */
-                        break;
+                    if (!depth && !strncmp(end, lit, 1) && end != q) {
+                        if (!skip) break;
+                        --skip;
                     }
                     if (*end == '(') ++depth;
                     else if (*end == ')' && depth) --depth;
                 }
+                if (skip) return 0;
             }
             if (end == q || at + (size_t)(end - q) + 1 > capacity) return 0;
             memcpy(buf + at, q, (size_t)(end - q));
@@ -319,6 +322,25 @@ static int xh_same(const cdisasm_h8300_instruction *in, uint32_t template_id, in
     return 1;
 }
 
+/* a plain number literal in the other style than the form prints (objdump "#4" vs "#0x4" forms) */
+static int xh_style_ok(const cdisasm_h8300_opspec *s, const char *t)
+{
+    const char *p = t;
+    int hex;
+    if (s->kind != CDISASM_H8300_OP_NUMBER || s->style == CDISASM_H8300_STYLE_TABLE) return 1;
+    if (*p == '-') ++p;
+    hex = p[0] == '0' && p[1] == 'x';
+    if (hex) {
+        for (p += 2; *p; ++p)
+            if (!isxdigit((unsigned char)*p)) return 1;
+    } else {
+        if (!*p) return 1;
+        for (; *p; ++p)
+            if (!isdigit((unsigned char)*p)) return 1;
+    }
+    return hex == (s->style == CDISASM_H8300_STYLE_HEX);
+}
+
 /* tries the candidate field values of tokens i.. (overlapping fields must agree): 1 bytes found */
 static int xh_search(xc_context *ctx, const cdisasm_h8300_form *form, uint32_t tid, int h8300_names, char **tokens, xh_token *toks, uint32_t i,
                      uint8_t *bytes, uint32_t *budget)
@@ -355,6 +377,7 @@ int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
     uint32_t nforms = cdisasm_h8300_form_count(), lo = 0, hi = cdisasm_h8300_name_count(), f, level = cdisasm_h8300_cpu_level(ctx->processor);
     int h8300_names = (ctx->processor & 0xFFFFu) == 0u, level_rejected = 0, matched = 0;
     uint32_t best_len = 0, unres_len = 0;
+    int best_style = 0;
     uint8_t best[CDISASM_H8300_MAX_LENGTH], unres_bytes[CDISASM_H8300_MAX_LENGTH];
     const char *ops;
     size_t n;
@@ -385,11 +408,13 @@ int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
         char *tokens[CDISASM_H8300_MAX_OPERANDS];
         xh_token toks[CDISASM_H8300_MAX_OPERANDS];
         uint8_t bytes[CDISASM_H8300_MAX_LENGTH];
-        uint32_t budget;
-        int ok = 1, unres = 0;
+        uint32_t budget, alt;
+        int ok = 0, unres = 0, style = 1;
         if (form->name_id != lo || !tpl) continue;
-        if (!xh_split(tpl + n, line + n, buf, sizeof(buf), tokens, form->operand_count)) continue;
-        for (i = 0; i < form->operand_count && ok; ++i) {
+        for (alt = 0; alt < 16 && !ok; ++alt) {
+          if (!xh_split(tpl + n, line + n, buf, sizeof(buf), tokens, form->operand_count, alt)) continue;
+          ok = 1, unres = 0, style = 1;
+          for (i = 0; i < form->operand_count && ok; ++i) {
             int r;
             if (!tokens[i]) { /* an omitted "(address)" repeat: the other token writes the field */
                 memset(&toks[i], 0, sizeof(toks[i]));
@@ -399,6 +424,8 @@ int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
             r = xh_token_parse(ctx, &cdisasm_h8300_opspecs()[form->op[i]], h8300_names, tbuf, &toks[i]);
             if (r <= 0) ok = 0; /* an expression error means the text is split wrongly for this template */
             if (toks[i].unresolved) unres = 1;
+            if (ok && !xh_style_ok(&cdisasm_h8300_opspecs()[form->op[i]], tokens[i])) style = 0;
+          }
         }
         if (!ok) continue;
         matched = 1;
@@ -414,11 +441,13 @@ int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
             }
             continue;
         }
-        if (best_len && form->length >= best_len) continue;
+        /* a number written as objdump prints this form (hex / decimal) first, then the shortest */
+        if (best_len && (style < best_style || (style == best_style && form->length >= best_len))) continue;
         budget = 4096;
         if (!xh_search(ctx, form, tid, h8300_names, tokens, toks, 0, bytes, &budget)) continue;
         memcpy(best, bytes, form->length);
         best_len = form->length;
+        best_style = style;
     }
     if (!best_len && unres_len) {
         if (ctx->final) return xc_error(ctx, "undefined symbol in H8/300 operand");

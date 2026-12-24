@@ -24,6 +24,11 @@
 #include <string.h>
 
 #if XXASM_ENABLE_AMDGPU
+#include <cdisasm/cdisasm_common.h>
+#endif
+
+/* The encoder prints candidate encodings with the cdisasm format layer. */
+#if XXASM_ENABLE_AMDGPU && CDISASM_CONFIG_USE_ARCH_AMDGPU && CDISASM_CONFIG_USE_DISASM_FORMAT
 
 #include <cdisasm/cdisasm_amdgpu.h>
 
@@ -35,6 +40,7 @@ typedef struct xg_state {
     uint32_t ndw;
     int literal;
     const char *input; /* normalised "mnemonic operands" */
+    const char *notes; /* the input's LLVM notes (xg_notes), "" when it has none */
     size_t pos;
 } xg_state;
 
@@ -60,6 +66,43 @@ static void xg_uncomment(char *s)
         *w++ = *r++;
     }
     *w = 0;
+}
+
+/* The bodies of the C block comments in s, trimmed, each followed by '\n'. */
+static void xg_notes(const char *s, char *out, size_t capacity)
+{
+    size_t n = 0;
+    out[0] = 0;
+    while (s && (s = strstr(s, "/*")) != NULL) {
+        const char *e = strstr(s + 2, "*/"), *b = s + 2;
+        if (!e) break;
+        while (b < e && *b == ' ') ++b;
+        while (e > b && e[-1] == ' ') --e;
+        if (n + (size_t)(e - b) + 2u > capacity) break;
+        memcpy(out + n, b, (size_t)(e - b));
+        n += (size_t)(e - b);
+        out[n++] = '\n';
+        out[n] = 0;
+        s = strstr(s + 2, "*/") + 2;
+    }
+}
+
+/* Every note of text is one of the input's notes (only checked when the input has notes). */
+static int xg_notes_ok(const char *notes, const char *text)
+{
+    char got[XG_TEXT], *g = got, *e;
+    if (!notes || !notes[0]) return 1;
+    xg_notes(text, got, sizeof(got));
+    while ((e = strchr(g, '\n')) != NULL) {
+        const char *f = notes;
+        size_t len = (size_t)(e - g) + 1u;
+        int found = 0;
+        for (; *f; f = strchr(f, '\n') + 1)
+            if (!strncmp(f, g, len)) found = 1;
+        if (!found) return 0;
+        g = e + 1;
+    }
+    return 1;
 }
 
 /* Lower-case mnemonic; operands with single spaces and ", " between operands
@@ -138,6 +181,11 @@ static size_t xg_item(const xg_state *st, const uint16_t *item, char *text, size
 {
     size_t n = cdisasm_amdgpu_item_text(&st->in, item, text, capacity);
     if (n && strstr(text, "/*")) {
+        /* a note the input does not carry rules the value out: no match */
+        if (!xg_notes_ok(st->notes, text)) {
+            if (capacity > 1u) text[0] = '\x01', text[1] = 0;
+            return capacity > 1u ? 1u : 0u;
+        }
         xg_uncomment(text);
         n = strlen(text);
         if (n == 1 && text[0] == ' ') text[0] = 0, n = 0;
@@ -536,18 +584,23 @@ static int xg_litk(xg_state *st, const uint16_t *t)
 }
 
 /* The bytes decode, on the selected processor, to exactly the text (comments aside). */
-static int xg_verify(const xc_context *ctx, const uint8_t *bytes, uint32_t ndw, const char *input)
+static int xg_verify(const xc_context *ctx, const uint8_t *bytes, uint32_t ndw, const char *input, const char *notes)
 {
     cdisasm_amdgpu_instruction out;
     char text[XG_TEXT];
     uint32_t len = cdisasm_amdgpu_decode((cdisasm_amdgpu_cpu_id)ctx->processor, 0, bytes, 4u * ndw, ctx->pc, NULL, &out);
     if (len != 4u * ndw) return 0;
     cdisasm_amdgpu_format(&out, 0, text, sizeof(text));
+    if (notes && notes[0]) {
+        char got[XG_TEXT];
+        xg_notes(text, got, sizeof(got));
+        if (strcmp(got, notes)) return 0;
+    }
     xg_uncomment(text);
     return !strcmp(text, input);
 }
 
-static int xg_form(xc_context *ctx, uint32_t form_id, const char *input, size_t name_len, size_t *reached)
+static int xg_form(xc_context *ctx, uint32_t form_id, const char *input, const char *notes, size_t name_len, size_t *reached)
 {
     const cdisasm_amdgpu_form *form = &cdisasm_amdgpu_forms()[form_id];
     const uint16_t *t0 = cdisasm_amdgpu_template(form->template_id), *t;
@@ -561,6 +614,7 @@ static int xg_form(xc_context *ctx, uint32_t form_id, const char *input, size_t 
     st.in.name_id = form->name_id;
     st.ndw = cdisasm_amdgpu_form_sample(form_id, st.in.dword, CDISASM_AMDGPU_MAX_DWORDS);
     st.input = input;
+    st.notes = notes;
     if (!t0 || !st.ndw) return 0;
     xg_premods(&st, t0);
     st.pos = name_len;
@@ -615,13 +669,25 @@ static int xg_form(xc_context *ctx, uint32_t form_id, const char *input, size_t 
             uint32_t w = st.in.dword[i];
             bytes[4 * i] = (uint8_t)w, bytes[4 * i + 1] = (uint8_t)(w >> 8), bytes[4 * i + 2] = (uint8_t)(w >> 16), bytes[4 * i + 3] = (uint8_t)(w >> 24);
         }
-        if (!xg_verify(ctx, bytes, ndw, input)) return 0;
+        if (!xg_verify(ctx, bytes, ndw, input, st.notes)) return 0;
         /* canonical form: clear every set bit (outside the literal) that leaves the text unchanged */
         for (i = 0; i < 32u * st.ndw; ++i) {
             uint8_t *b = &bytes[i / 8u], m = (uint8_t)(1u << (i % 8u));
             if (!(*b & m)) continue;
             *b = (uint8_t)(*b & ~m);
-            if (!xg_verify(ctx, bytes, ndw, input)) *b = (uint8_t)(*b | m);
+            if (!xg_verify(ctx, bytes, ndw, input, st.notes)) *b = (uint8_t)(*b | m);
+        }
+        /* VOP3P: unused op_sel_hi bits default to 1, as llvm-mc encodes them (bits 14, 59 and 60) */
+        /* the probe tables file VOP3P under VOP3: recognise the prefix (gfx9/CDNA 0xD38, gfx10 0xCC) */
+        if (st.ndw >= 2u && (st.in.encoding == CDISASM_AMDGPU_ENC_VOP3P || (st.in.cpu >= 3u && st.in.cpu <= 5u && (st.in.dword[0] & 0xFF800000u) == 0xD3800000u)
+                                || (st.in.cpu >= 6u && st.in.cpu <= 7u && (st.in.dword[0] & 0xFC000000u) == 0xCC000000u))) {
+            static const uint8_t hi[3] = {14u, 59u, 60u};
+            for (i = 0; i < 3u; ++i) {
+                uint8_t *b = &bytes[hi[i] / 8u], m = (uint8_t)(1u << (hi[i] % 8u));
+                if (*b & m) continue;
+                *b = (uint8_t)(*b | m);
+                if (!xg_verify(ctx, bytes, ndw, input, st.notes)) *b = (uint8_t)(*b & ~m);
+            }
         }
         len = 4u * ndw;
         if (len > sizeof(ctx->bytes)) return 0;
@@ -633,7 +699,7 @@ static int xg_form(xc_context *ctx, uint32_t form_id, const char *input, size_t 
 
 int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands)
 {
-    char input[XG_TEXT];
+    char input[XG_TEXT], notes[XG_TEXT];
     uint32_t first = 0, count, i;
     size_t name_len, reached = 0;
     int named = 0;
@@ -641,12 +707,15 @@ int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands
     if ((ctx->pc & 3u) && ctx->final) return xc_error(ctx, "AMDGPU instruction at an address that is not a multiple of 4");
     if (!xg_normalise(mnemonic, operands, input, sizeof(input))) return xc_error(ctx, "AMDGPU instruction text too long");
     name_len = strcspn(input, " ");
+    xg_notes(operands, notes, sizeof(notes));
     count = cdisasm_amdgpu_cpu_forms((cdisasm_amdgpu_cpu_id)ctx->processor, &first);
+    if (!count)
+        return xc_error(ctx, "AMDGPU %s: no instruction tables in this version (gfx8 to gfx10.3 have them)", cdisasm_amdgpu_cpu_name((cdisasm_amdgpu_cpu_id)ctx->processor));
     for (i = first; i < first + count; ++i) {
         const char *n = cdisasm_amdgpu_name(cdisasm_amdgpu_forms()[i].name_id);
         if (strlen(n) != name_len || strncmp(n, input, name_len)) continue;
         named = 1;
-        if (xg_form(ctx, i, input, name_len, &reached)) {
+        if (xg_form(ctx, i, input, notes, name_len, &reached)) {
             ctx->catalog_verified = true;
             return 1;
         }
@@ -661,10 +730,7 @@ int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands
 
 int xc_amdgpu_processor_valid(xc_context *ctx)
 {
-    uint32_t first = 0;
     if (!cdisasm_amdgpu_cpu_name((cdisasm_amdgpu_cpu_id)ctx->processor)) return xc_error(ctx, "unknown AMDGPU processor ID 0x%08x", (unsigned)ctx->processor);
-    if (!cdisasm_amdgpu_cpu_forms((cdisasm_amdgpu_cpu_id)ctx->processor, &first))
-        return xc_error(ctx, "AMDGPU %s: no instruction tables in this version (gfx8 to gfx10.3 have them)", cdisasm_amdgpu_cpu_name((cdisasm_amdgpu_cpu_id)ctx->processor));
     return 1;
 }
 
@@ -674,12 +740,12 @@ int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands
 {
     (void)mnemonic;
     (void)operands;
-    return xc_error(ctx, "AMDGPU support is disabled in this xxasm build");
+    return xc_error(ctx, "AMDGPU support is disabled in this xxasm build (it needs cdisasm with USE_ARCH_AMDGPU and USE_DISASM_FORMAT)");
 }
 
 int xc_amdgpu_processor_valid(xc_context *ctx)
 {
-    return xc_error(ctx, "AMDGPU support is disabled in this xxasm build");
+    return xc_error(ctx, "AMDGPU support is disabled in this xxasm build (it needs cdisasm with USE_ARCH_AMDGPU and USE_DISASM_FORMAT)");
 }
 
 #endif
