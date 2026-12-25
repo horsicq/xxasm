@@ -102,10 +102,66 @@ static int xc_af_prime(const char *begin, const char *quote)
             (quote[1] == '/' && quote[2] == '/'));
 }
 
+#if XXASM_USE_XLM
+#define XC_XLM_LINE(ctx) XC_IS_XLM(ctx)
+#else
+#define XC_XLM_LINE(ctx) 0
+#endif
+#if XXASM_USE_ELC
+#define XC_ELC_LINE(ctx) XC_IS_ELC(ctx)
+#else
+#define XC_ELC_LINE(ctx) 0
+#endif
 /* The initial parser preserves '#' as a comment: ARM immediates use it. */
 static int xc_strip_comment(xc_context *ctx, char *text)
 {
     const char *begin = text;
+#if XXASM_USE_LUAU
+    if (XC_IS_LUAU(ctx)) {
+        /* Luau listings quote string annotations without escapes ("['a;b']"):
+         * a "['" annotation runs to the last quote of the line. ';' and '//'
+         * start comments elsewhere. */
+        char *last = strrchr(text, '\'');
+        char *p;
+        for (p = text; *p; ++p) {
+            if (*p == '[' && p[1] == '\'' && last != NULL && last > p + 1) {
+                p = last;
+                continue;
+            }
+            if (*p == ';' || (*p == '/' && p[1] == '/')) {
+                *p = 0;
+                break;
+            }
+        }
+        (void)begin;
+        return 1;
+    }
+#endif
+#if XXASM_USE_TCL
+    if (XC_IS_TCL(ctx)) {
+        /* Tcl: the disassembler's comment ('#', any text) or ';' */
+        for (; *text; ++text) {
+            if (*text == '#' || *text == ';') {
+                *text = 0;
+                break;
+            }
+        }
+        return 1;
+    }
+#endif
+#if XXASM_USE_XLM
+    if (XC_IS_XLM(ctx)) {
+        int in_string = 0;
+        for (; *text; ++text) {
+            if (*text == '"') in_string = !in_string;
+            else if (*text == ';' && !in_string) {
+                *text = 0;
+                return 1;
+            }
+        }
+        return in_string ? xc_error(ctx, "unterminated string") : 1;
+    }
+#endif
     {
         /* Motorola: a line whose first non-blank character is '*' is a comment. */
         char *p = text;
@@ -124,7 +180,8 @@ static int xc_strip_comment(xc_context *ctx, char *text)
             /* Preserve the bounded AF token before processor expressions resolve.
              * Only the Z80 operand parser accepts it as a register. */
         } else if (*text == '\'' || *text == '"') quote = *text;
-        else if ((*text == ';' && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_IA64) || (*text == '/' && text[1] == '/') ||
+        else if ((*text == ';' && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_IA64 &&
+                  CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_HEXAGON) || (*text == '/' && text[1] == '/') || (*text == '!' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC) || (*text == '!' && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) ||
                  (*text == '#' && (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64))) {
             *text = 0;
             return 1;
@@ -593,8 +650,9 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
                     }
                 }
             } else {
-                char *equals = strchr(body, '=');
-                if (equals && equals > body && equals[1] != '=' && strchr("<>!", equals[-1]) == NULL) {
+                char *equals = (XC_XLM_LINE(ctx) || XC_ELC_LINE(ctx)) ? NULL : strchr(body, '=');
+                if (equals && equals > body && equals[1] != '=' && strchr("<>!", equals[-1]) == NULL &&
+                    CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_HEXAGON) {
                     char *p = body;
                     while (xc_name_char(*p)) ++p;
                     if (p > body && xc_name_first(*body) && xc_trim(p) == equals) {
@@ -630,7 +688,7 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
         }
         if (xc_name_first(*body)) {
             while (xc_name_char(*name_end)) ++name_end;
-            if (*name_end == ':') {
+            if (*name_end == ':' && !(CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HEXAGON && isdigit((unsigned char)name_end[1]))) {
                 if (line.symbol != SIZE_MAX) {
                     xx_mem_free(copy);
                     return xc_error(ctx, "only one label is allowed on a source line");
@@ -825,6 +883,90 @@ static char *xc_word(char **text)
 static int xc_processor_valid(xc_context *ctx)
 {
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_IA64) return xc_ia64_processor_valid(ctx);
+#if XXASM_USE_AMX
+    if (XC_IS_AMX(ctx)) return xc_amx_processor_valid(ctx);
+#endif
+#if XXASM_USE_ANGELSCRIPT
+    if (XC_IS_ANGELSCRIPT(ctx)) return xc_angelscript_processor_valid(ctx);
+#endif
+#if XXASM_USE_BTCSCRIPT
+    if (XC_IS_BTCSCRIPT(ctx)) return xc_btcscript_processor_valid(ctx);
+#endif
+#if XXASM_USE_CBPF
+    if (XC_IS_CBPF(ctx)) return xc_cbpf_processor_valid(ctx);
+#endif
+#if XXASM_USE_CFF
+    if (XC_IS_CFF(ctx)) return xc_cff_processor_valid(ctx);
+#endif
+#if XXASM_USE_DART
+    if (XC_IS_DART(ctx)) return xc_dart_processor_valid(ctx);
+#endif
+#if XXASM_USE_ELC
+    if (XC_IS_ELC(ctx)) return xc_elc_processor_valid(ctx);
+#endif
+#if XXASM_USE_FAS
+    if (XC_IS_FAS(ctx)) return xc_fas_processor_valid(ctx);
+#endif
+#if XXASM_USE_GAMEMAKER
+    if (XC_IS_GAMEMAKER(ctx)) return xc_gamemaker_processor_valid(ctx);
+#endif
+#if XXASM_USE_GLULX
+    if (XC_IS_GLULX(ctx)) return xc_glulx_processor_valid(ctx);
+#endif
+#if XXASM_USE_HARBOUR
+    if (XC_IS_HARBOUR(ctx)) return xc_harbour_processor_valid(ctx);
+#endif
+#if XXASM_USE_HASHLINK
+    if (XC_IS_HASHLINK(ctx)) return xc_hashlink_processor_valid(ctx);
+#endif
+#if XXASM_USE_JAVACARD
+    if (XC_IS_JAVACARD(ctx)) return xc_javacard_processor_valid(ctx);
+#endif
+#if XXASM_USE_JSC
+    if (XC_IS_JSC(ctx)) return xc_jsc_processor_valid(ctx);
+#endif
+#if XXASM_USE_LINGO
+    if (XC_IS_LINGO(ctx)) return xc_lingo_processor_valid(ctx);
+#endif
+#if XXASM_USE_LLVMBC
+    if (XC_IS_LLVMBC(ctx)) return xc_llvmbc_processor_valid(ctx);
+#endif
+#if XXASM_USE_LUAU
+    if (XC_IS_LUAU(ctx)) return xc_luau_processor_valid(ctx);
+#endif
+#if XXASM_USE_MOVE
+    if (XC_IS_MOVE(ctx)) return xc_move_processor_valid(ctx);
+#endif
+#if XXASM_USE_NEKO
+    if (XC_IS_NEKO(ctx)) return xc_neko_processor_valid(ctx);
+#endif
+#if XXASM_USE_PICKLE
+    if (XC_IS_PICKLE(ctx)) return xc_pickle_processor_valid(ctx);
+#endif
+#if XXASM_USE_SBPF
+    if (XC_IS_SBPF(ctx)) return xc_sbpf_processor_valid(ctx);
+#endif
+#if XXASM_USE_SPIDERMONKEY
+    if (XC_IS_SPIDERMONKEY(ctx)) return xc_spidermonkey_processor_valid(ctx);
+#endif
+#if XXASM_USE_SPIRV
+    if (XC_IS_SPIRV(ctx)) return xc_spirv_processor_valid(ctx);
+#endif
+#if XXASM_USE_TCL
+    if (XC_IS_TCL(ctx)) return xc_tcl_processor_valid(ctx);
+#endif
+#if XXASM_USE_TRUETYPE
+    if (XC_IS_TRUETYPE(ctx)) return xc_truetype_processor_valid(ctx);
+#endif
+#if XXASM_USE_ZMACHINE
+    if (XC_IS_ZMACHINE(ctx)) return xc_zmachine_processor_valid(ctx);
+#endif
+#if XXASM_USE_XLM
+    if (XC_IS_XLM(ctx)) return xc_xlm_processor_valid(ctx);
+#endif
+#if XXASM_USE_VBAPCODE
+    if (XC_IS_VBA(ctx)) return xc_vbapcode_processor_valid(ctx);
+#endif
 #if XXASM_USE_VBPCODE
     if (XC_IS_VB(ctx)) return ctx->mode == (ctx->processor & 0xFFu) && !ctx->revision && !ctx->variant && !ctx->big_endian
         ? 1 : xc_error(ctx, "invalid VB P-code mode/options");
@@ -861,6 +1003,60 @@ static int xc_processor_valid(xc_context *ctx)
         return xc_m68k_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC) {
         return xc_ppc_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RISCV) {
+        return xc_riscv_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X) {
+        return xc_s390x_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LOONGARCH) {
+        return xc_loongarch_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ALPHA) {
+        return xc_alpha_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_AMDGPU) {
+        return xc_amdgpu_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_AVR) {
+        return xc_avr_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_CRIS) {
+        return xc_cris_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_H8300) {
+        return xc_h8300_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HEXAGON) {
+        return xc_hexagon_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HPPA) {
+        return xc_hppa_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LANAI) {
+        return xc_lanai_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32R) {
+        return xc_m32r_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MCS51) {
+        return xc_mcs51_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MSP430) {
+        return xc_msp430_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_NS32K) {
+        return xc_ns32k_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PDP11) {
+        return xc_pdp11_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RL78) {
+        return xc_rl78_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RX) {
+        return xc_rx_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) {
+        return xc_sh_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC) {
+        return xc_sparc_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TRICORE) {
+        return xc_tricore_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_V850) {
+        return xc_v850_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_VAX) {
+        return xc_vax_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_VE) {
+        return xc_ve_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XCORE) {
+        return xc_xcore_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XTENSA) {
+        return xc_xtensa_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z8000) {
+        return xc_z8000_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
         return xc_m680x_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z80) {
@@ -885,6 +1081,406 @@ typedef struct xc_named_processor {
 #define XC_MIPS_ANY (CDISASM_CPU_GROUP_MIPS | UINT32_C(0))
 #define XC_MIPS_ID(n) (CDISASM_CPU_GROUP_MIPS | UINT32_C(n))
 static const xc_named_processor xc_processors[] = {
+#if XXASM_ENABLE_RISCV
+    {"riscv64", CDISASM_CPU_GROUP_RISCV | 1u, 0, 0, 0, 0, "RISC-V RV64 with every ratified extension"},
+    {"riscv", CDISASM_CPU_GROUP_RISCV | 1u, 0, 0, 0, 0, NULL},
+    {"riscv32", CDISASM_CPU_GROUP_RISCV | 0u, 0, 0, 0, 0, "RISC-V RV32 with every ratified extension"},
+    {"rv32i", CDISASM_CPU_GROUP_RISCV | 2u, 0, 0, 0, 0, "RV32I (+Zicsr)"},
+    {"rv32e", CDISASM_CPU_GROUP_RISCV | 3u, 0, 0, 0, 0, "RV32E (+Zicsr)"},
+    {"rv32imac", CDISASM_CPU_GROUP_RISCV | 4u, 0, 0, 0, 0, "RV32IMAC"},
+    {"rv32imafc", CDISASM_CPU_GROUP_RISCV | 5u, 0, 0, 0, 0, "RV32IMAFC"},
+    {"rv32gc", CDISASM_CPU_GROUP_RISCV | 6u, 0, 0, 0, 0, "RV32GC"},
+    {"rv64i", CDISASM_CPU_GROUP_RISCV | 7u, 0, 0, 0, 0, "RV64I (+Zicsr)"},
+    {"rv64imac", CDISASM_CPU_GROUP_RISCV | 8u, 0, 0, 0, 0, "RV64IMAC"},
+    {"rv64gc", CDISASM_CPU_GROUP_RISCV | 9u, 0, 0, 0, 0, "RV64GC"},
+    {"rv64gcv", CDISASM_CPU_GROUP_RISCV | 10u, 0, 0, 0, 0, "RV64GCV"},
+    {"rva20u64", CDISASM_CPU_GROUP_RISCV | 11u, 0, 0, 0, 0, "RVA20U64 profile"},
+    {"rva22u64", CDISASM_CPU_GROUP_RISCV | 12u, 0, 0, 0, 0, "RVA22U64 profile"},
+    {"rva23u64", CDISASM_CPU_GROUP_RISCV | 13u, 0, 0, 0, 0, "RVA23U64 profile"},
+    {"rv32-zinx", CDISASM_CPU_GROUP_RISCV | 14u, 0, 0, 0, 0, "RV32IMAC with Zfinx/Zdinx/Zhinx"},
+    {"rv64-zinx", CDISASM_CPU_GROUP_RISCV | 15u, 0, 0, 0, 0, "RV64IMAC with Zfinx/Zdinx/Zhinx"},
+#endif
+#if XXASM_ENABLE_S390X
+    {"s390x", CDISASM_CPU_GROUP_S390X | 0u, 0, 0, 0, 1, "IBM z/Architecture, every facility (z17)"},
+    {"zarch", CDISASM_CPU_GROUP_S390X | 0u, 0, 0, 0, 1, NULL},
+    {"systemz", CDISASM_CPU_GROUP_S390X | 0u, 0, 0, 0, 1, NULL},
+    {"z10", CDISASM_CPU_GROUP_S390X | 1u, 0, 0, 0, 1, "IBM z10 (arch8)"},
+    {"z196", CDISASM_CPU_GROUP_S390X | 2u, 0, 0, 0, 1, "IBM z196 (arch9)"},
+    {"zec12", CDISASM_CPU_GROUP_S390X | 3u, 0, 0, 0, 1, "IBM zEC12 (arch10)"},
+    {"z13", CDISASM_CPU_GROUP_S390X | 4u, 0, 0, 0, 1, "IBM z13 (arch11, vector facility)"},
+    {"z14", CDISASM_CPU_GROUP_S390X | 5u, 0, 0, 0, 1, "IBM z14 (arch12)"},
+    {"z15", CDISASM_CPU_GROUP_S390X | 6u, 0, 0, 0, 1, "IBM z15 (arch13)"},
+    {"z16", CDISASM_CPU_GROUP_S390X | 7u, 0, 0, 0, 1, "IBM z16 (arch14)"},
+    {"z17", CDISASM_CPU_GROUP_S390X | 8u, 0, 0, 0, 1, "IBM z17 (arch15)"},
+#endif
+#if XXASM_ENABLE_LOONGARCH
+    {"loongarch64", CDISASM_CPU_GROUP_LOONGARCH | 0u, 0, 0, 0, 0, "LoongArch LA64, every extension"},
+    {"la64", CDISASM_CPU_GROUP_LOONGARCH | 0u, 0, 0, 0, 0, NULL},
+    {"loongarch32", CDISASM_CPU_GROUP_LOONGARCH | 1u, 0, 0, 0, 0, "LoongArch LA32"},
+    {"la32", CDISASM_CPU_GROUP_LOONGARCH | 1u, 0, 0, 0, 0, NULL},
+    {"la464", CDISASM_CPU_GROUP_LOONGARCH | 2u, 0, 0, 0, 0, "LA464 (3A5000): FP, LSX, LASX, LBT, LVZ"},
+    {"la664", CDISASM_CPU_GROUP_LOONGARCH | 3u, 0, 0, 0, 0, "LA664 (3A6000): LA464 + LoongArch v1.1"},
+    {"la64-base", CDISASM_CPU_GROUP_LOONGARCH | 4u, 0, 0, 0, 0, "LA64 base integer only"},
+#endif
+#if XXASM_ENABLE_ALPHA
+    {"alpha", CDISASM_CPU_GROUP_ALPHA | 0u, 0, 0, 0, 0, "DEC Alpha: every non-PALcode instruction (base, BWX, MAX, FIX, CIX), as objdump -m alpha"},
+    {"ev4", CDISASM_CPU_GROUP_ALPHA | 1u, 0, 0, 0, 0, "Alpha 21064 (EV4): + EV4 PALcode-mode hw_* instructions (objdump -m alpha:ev4)"},
+    {"ev5", CDISASM_CPU_GROUP_ALPHA | 2u, 0, 0, 0, 0, "Alpha 21164 (EV5): + EV5 PALcode-mode hw_* instructions (objdump -m alpha:ev5)"},
+    {"ev56", CDISASM_CPU_GROUP_ALPHA | 2u, 0, 0, 0, 0, NULL},
+    {"pca56", CDISASM_CPU_GROUP_ALPHA | 2u, 0, 0, 0, 0, NULL},
+    {"ev6", CDISASM_CPU_GROUP_ALPHA | 3u, 0, 0, 0, 0, "Alpha 21264 (EV6): + EV6 PALcode-mode hw_* instructions (objdump -m alpha:ev6)"},
+    {"ev67", CDISASM_CPU_GROUP_ALPHA | 3u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_AMDGPU
+    {"gfx6", CDISASM_CPU_GROUP_AMDGPU | 0u, 0, 0, 0, 0, "AMD GCN1 Southern Islands (gfx600..gfx602; no tables yet)"},
+    {"gfx600", CDISASM_CPU_GROUP_AMDGPU | 0u, 0, 0, 0, 0, NULL},
+    {"gfx601", CDISASM_CPU_GROUP_AMDGPU | 0u, 0, 0, 0, 0, NULL},
+    {"gfx602", CDISASM_CPU_GROUP_AMDGPU | 0u, 0, 0, 0, 0, NULL},
+    {"gfx7", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, "AMD GCN2 Sea Islands (gfx700..gfx705; no tables yet)"},
+    {"gfx700", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx701", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx702", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx703", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx704", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx705", CDISASM_CPU_GROUP_AMDGPU | 1u, 0, 0, 0, 0, NULL},
+    {"gfx8", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, "AMD GCN3/4 Volcanic Islands, Polaris (gfx801..gfx810)"},
+    {"gfx801", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, NULL},
+    {"gfx802", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, NULL},
+    {"gfx803", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, NULL},
+    {"gfx805", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, NULL},
+    {"gfx810", CDISASM_CPU_GROUP_AMDGPU | 2u, 0, 0, 0, 0, NULL},
+    {"gfx9", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, "AMD GCN5 Vega (gfx900..gfx90c, not gfx908)"},
+    {"gfx900", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx902", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx904", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx906", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx909", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx90c", CDISASM_CPU_GROUP_AMDGPU | 3u, 0, 0, 0, 0, NULL},
+    {"gfx90a", CDISASM_CPU_GROUP_AMDGPU | 4u, 0, 0, 0, 0, "AMD CDNA2 (MI200)"},
+    {"gfx942", CDISASM_CPU_GROUP_AMDGPU | 5u, 0, 0, 0, 0, "AMD CDNA3 (MI300: gfx940, gfx942)"},
+    {"gfx940", CDISASM_CPU_GROUP_AMDGPU | 5u, 0, 0, 0, 0, NULL},
+    {"gfx10.1", CDISASM_CPU_GROUP_AMDGPU | 6u, 0, 0, 0, 0, "AMD RDNA1 (gfx1010..gfx1013)"},
+    {"gfx1010", CDISASM_CPU_GROUP_AMDGPU | 6u, 0, 0, 0, 0, NULL},
+    {"gfx1011", CDISASM_CPU_GROUP_AMDGPU | 6u, 0, 0, 0, 0, NULL},
+    {"gfx1012", CDISASM_CPU_GROUP_AMDGPU | 6u, 0, 0, 0, 0, NULL},
+    {"gfx1013", CDISASM_CPU_GROUP_AMDGPU | 6u, 0, 0, 0, 0, NULL},
+    {"gfx10.3", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, "AMD RDNA2 (gfx1030..gfx1036)"},
+    {"gfx1030", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1031", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1032", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1033", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1034", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1035", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx1036", CDISASM_CPU_GROUP_AMDGPU | 7u, 0, 0, 0, 0, NULL},
+    {"gfx11", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, "AMD RDNA3 (gfx1100..gfx1153; no tables yet)"},
+    {"gfx1100", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1101", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1102", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1103", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1150", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1151", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1152", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx1153", CDISASM_CPU_GROUP_AMDGPU | 8u, 0, 0, 0, 0, NULL},
+    {"gfx12", CDISASM_CPU_GROUP_AMDGPU | 9u, 0, 0, 0, 0, "AMD RDNA4 (gfx1200, gfx1201; no tables yet)"},
+    {"gfx1200", CDISASM_CPU_GROUP_AMDGPU | 9u, 0, 0, 0, 0, NULL},
+    {"gfx1201", CDISASM_CPU_GROUP_AMDGPU | 9u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_AVR
+    {"avr6", CDISASM_CPU_GROUP_AVR | 0u, 0, 0, 0, 0, "AVR avr6 (ATmega2560): avr51 + EIJMP/EICALL"},
+    {"avr", CDISASM_CPU_GROUP_AVR | 0u, 0, 0, 0, 0, NULL},
+    {"avr1", CDISASM_CPU_GROUP_AVR | 1u, 0, 0, 0, 0, "AVR avr1: no SRAM, no ADIW/IJMP, bare LPM"},
+    {"avr2", CDISASM_CPU_GROUP_AVR | 2u, 0, 0, 0, 0, "AVR avr2: classic core without MUL, MOVW, JMP/CALL"},
+    {"avr25", CDISASM_CPU_GROUP_AVR | 3u, 0, 0, 0, 0, "AVR avr25 (ATtiny85): avr2 + MOVW, LPM Rd, SPM, BREAK"},
+    {"avr3", CDISASM_CPU_GROUP_AVR | 4u, 0, 0, 0, 0, "AVR avr3: avr2 + JMP/CALL"},
+    {"avr31", CDISASM_CPU_GROUP_AVR | 5u, 0, 0, 0, 0, "AVR avr31: avr3 + ELPM"},
+    {"avr35", CDISASM_CPU_GROUP_AVR | 6u, 0, 0, 0, 0, "AVR avr35: avr3 + MOVW, LPM Rd, SPM, BREAK"},
+    {"avr4", CDISASM_CPU_GROUP_AVR | 7u, 0, 0, 0, 0, "AVR avr4 (ATmega88): avr25 + MUL"},
+    {"avr5", CDISASM_CPU_GROUP_AVR | 8u, 0, 0, 0, 0, "AVR avr5 (ATmega328P): avr4 + JMP/CALL"},
+    {"avr51", CDISASM_CPU_GROUP_AVR | 9u, 0, 0, 0, 0, "AVR avr51 (ATmega128): avr5 + ELPM Rd"},
+    {"avrxmega1", CDISASM_CPU_GROUP_AVR | 10u, 0, 0, 0, 0, "AVR XMEGA: avr6 + DES, SPM Z+"},
+    {"avrxmega2", CDISASM_CPU_GROUP_AVR | 11u, 0, 0, 0, 0, "AVR XMEGA (avrxmega2)"},
+    {"avrxmega3", CDISASM_CPU_GROUP_AVR | 12u, 0, 0, 0, 0, "AVR avrxmega3 (tinyAVR 0/1, megaAVR 0): avr5 without SPM"},
+    {"avrxmega4", CDISASM_CPU_GROUP_AVR | 13u, 0, 0, 0, 0, "AVR XMEGA (avrxmega4)"},
+    {"avrxmega5", CDISASM_CPU_GROUP_AVR | 14u, 0, 0, 0, 0, "AVR XMEGA (avrxmega5)"},
+    {"avrxmega6", CDISASM_CPU_GROUP_AVR | 15u, 0, 0, 0, 0, "AVR XMEGA (avrxmega6)"},
+    {"avrxmega", CDISASM_CPU_GROUP_AVR | 15u, 0, 0, 0, 0, NULL},
+    {"avrxmega7", CDISASM_CPU_GROUP_AVR | 16u, 0, 0, 0, 0, "AVR XMEGA (avrxmega7)"},
+    {"avrtiny", CDISASM_CPU_GROUP_AVR | 17u, 0, 0, 0, 0, "AVR avrtiny (ATtiny10): reduced core, 16-bit LDS/STS"},
+    {"avrxmegau", CDISASM_CPU_GROUP_AVR | 18u, 0, 0, 0, 0, "AVR XMEGA U (ATxmega128A1U): + XCH, LAS, LAC, LAT"},
+    {"at90s1200", CDISASM_CPU_GROUP_AVR | 19u, 0, 0, 0, 0, "AVR AT90S1200: avr1 without LPM"},
+    {"at86rf401", CDISASM_CPU_GROUP_AVR | 20u, 0, 0, 0, 0, "AVR AT86RF401: avr2 + MOVW, LPM Rd"},
+    {"attiny26", CDISASM_CPU_GROUP_AVR | 21u, 0, 0, 0, 0, "AVR ATtiny26: avr2 + LPM Rd"},
+    {"atmega8", CDISASM_CPU_GROUP_AVR | 22u, 0, 0, 0, 0, "AVR ATmega8/8515/8535: avr4 without BREAK"},
+    {"atmega161", CDISASM_CPU_GROUP_AVR | 23u, 0, 0, 0, 0, "AVR ATmega161/163: avr5 without BREAK"},
+    {"at94k", CDISASM_CPU_GROUP_AVR | 24u, 0, 0, 0, 0, "AVR AT94K: avr5 without BREAK and SPM"},
+    {"avr128da28", CDISASM_CPU_GROUP_AVR | 25u, 0, 0, 0, 0, "AVR AVR128Dx: avr51 + SPM Z+"},
+    {"avr64da28", CDISASM_CPU_GROUP_AVR | 26u, 0, 0, 0, 0, "AVR AVR64Dx: avr5 + SPM Z+"},
+#endif
+#if XXASM_ENABLE_CRIS
+    {"cris", CDISASM_CPU_GROUP_CRIS | 0u, 0, 0, 0, 0, "Axis CRIS v0..v10 (ETRAX 1..100LX)"},
+    {"crisv10", CDISASM_CPU_GROUP_CRIS | 0u, 0, 0, 0, 0, NULL},
+    {"criscommon", CDISASM_CPU_GROUP_CRIS | 1u, 0, 0, 0, 0, "Axis CRIS, the common subset of v10 and v32"},
+    {"crisv32", CDISASM_CPU_GROUP_CRIS | 2u, 0, 0, 0, 0, "Axis CRISv32 (ETRAX FS, ARTPEC-3)"},
+#endif
+#if XXASM_ENABLE_H8300
+    {"h8300", CDISASM_CPU_GROUP_H8300 | 0u, 0, 0, 0, 1, "Renesas H8/300 (big-endian)"},
+    {"h8300h", CDISASM_CPU_GROUP_H8300 | 1u, 0, 0, 0, 1, "Renesas H8/300H, advanced mode (big-endian)"},
+    {"h8300hn", CDISASM_CPU_GROUP_H8300 | 2u, 0, 0, 0, 1, "Renesas H8/300H, normal mode (big-endian)"},
+    {"h8300s", CDISASM_CPU_GROUP_H8300 | 3u, 0, 0, 0, 1, "Renesas H8S, advanced mode (big-endian)"},
+    {"h8300sn", CDISASM_CPU_GROUP_H8300 | 4u, 0, 0, 0, 1, "Renesas H8S, normal mode (big-endian)"},
+    {"h8300sx", CDISASM_CPU_GROUP_H8300 | 5u, 0, 0, 0, 1, "Renesas H8SX, advanced mode (big-endian)"},
+    {"h8300sxn", CDISASM_CPU_GROUP_H8300 | 6u, 0, 0, 0, 1, "Renesas H8SX, normal mode (big-endian)"},
+#endif
+#if XXASM_ENABLE_HEXAGON
+    {"hexagon", CDISASM_CPU_GROUP_HEXAGON | 0u, 0, 0, 0, 0, "Hexagon V79 with HVX (128-byte), audio, IEEE/qfloat HVX, zreg, cabac: everything LLVM 21 decodes"},
+    {"hexagonv5", CDISASM_CPU_GROUP_HEXAGON | 1u, 0, 0, 0, 0, "Hexagon V5 scalar ISA (LLVM's default features)"},
+    {"hexagonv55", CDISASM_CPU_GROUP_HEXAGON | 2u, 0, 0, 0, 0, "Hexagon V55 scalar ISA (LLVM's default features)"},
+    {"hexagonv60", CDISASM_CPU_GROUP_HEXAGON | 3u, 0, 0, 0, 0, "Hexagon V60 scalar ISA (LLVM's default features)"},
+    {"hexagonv62", CDISASM_CPU_GROUP_HEXAGON | 4u, 0, 0, 0, 0, "Hexagon V62 scalar ISA (LLVM's default features)"},
+    {"hexagonv65", CDISASM_CPU_GROUP_HEXAGON | 5u, 0, 0, 0, 0, "Hexagon V65 scalar ISA (LLVM's default features)"},
+    {"hexagonv66", CDISASM_CPU_GROUP_HEXAGON | 6u, 0, 0, 0, 0, "Hexagon V66 scalar ISA (LLVM's default features)"},
+    {"hexagonv67", CDISASM_CPU_GROUP_HEXAGON | 7u, 0, 0, 0, 0, "Hexagon V67 scalar ISA (LLVM's default features)"},
+    {"hexagonv67t", CDISASM_CPU_GROUP_HEXAGON | 8u, 0, 0, 0, 0, "Hexagon V67T scalar ISA (LLVM's default features)"},
+    {"hexagonv68", CDISASM_CPU_GROUP_HEXAGON | 9u, 0, 0, 0, 0, "Hexagon V68 scalar ISA (LLVM's default features)"},
+    {"hexagonv69", CDISASM_CPU_GROUP_HEXAGON | 10u, 0, 0, 0, 0, "Hexagon V69 scalar ISA (LLVM's default features)"},
+    {"hexagonv71", CDISASM_CPU_GROUP_HEXAGON | 11u, 0, 0, 0, 0, "Hexagon V71 scalar ISA (LLVM's default features)"},
+    {"hexagonv71t", CDISASM_CPU_GROUP_HEXAGON | 12u, 0, 0, 0, 0, "Hexagon V71T scalar ISA (LLVM's default features)"},
+    {"hexagonv73", CDISASM_CPU_GROUP_HEXAGON | 13u, 0, 0, 0, 0, "Hexagon V73 scalar ISA (LLVM's default features)"},
+    {"hexagonv75", CDISASM_CPU_GROUP_HEXAGON | 14u, 0, 0, 0, 0, "Hexagon V75 scalar ISA (LLVM's default features)"},
+    {"hexagonv79", CDISASM_CPU_GROUP_HEXAGON | 15u, 0, 0, 0, 0, "Hexagon V79 scalar ISA (LLVM's default features)"},
+    {"hexagonv60-hvx", CDISASM_CPU_GROUP_HEXAGON | 16u, 0, 0, 0, 0, "Hexagon V60 with HVX V60 (128-byte)"},
+    {"hexagonv62-hvx", CDISASM_CPU_GROUP_HEXAGON | 17u, 0, 0, 0, 0, "Hexagon V62 with HVX V62 (128-byte)"},
+    {"hexagonv65-hvx", CDISASM_CPU_GROUP_HEXAGON | 18u, 0, 0, 0, 0, "Hexagon V65 with HVX V65 (128-byte)"},
+    {"hexagonv66-hvx", CDISASM_CPU_GROUP_HEXAGON | 19u, 0, 0, 0, 0, "Hexagon V66 with HVX V66 (128-byte)"},
+    {"hexagonv67-hvx", CDISASM_CPU_GROUP_HEXAGON | 20u, 0, 0, 0, 0, "Hexagon V67 with HVX V67 (128-byte)"},
+    {"hexagonv67t-hvx", CDISASM_CPU_GROUP_HEXAGON | 21u, 0, 0, 0, 0, "Hexagon V67T with HVX V67 (128-byte)"},
+    {"hexagonv68-hvx", CDISASM_CPU_GROUP_HEXAGON | 22u, 0, 0, 0, 0, "Hexagon V68 with HVX V68 (128-byte)"},
+    {"hexagonv69-hvx", CDISASM_CPU_GROUP_HEXAGON | 23u, 0, 0, 0, 0, "Hexagon V69 with HVX V69 (128-byte)"},
+    {"hexagonv71-hvx", CDISASM_CPU_GROUP_HEXAGON | 24u, 0, 0, 0, 0, "Hexagon V71 with HVX V71 (128-byte)"},
+    {"hexagonv71t-hvx", CDISASM_CPU_GROUP_HEXAGON | 25u, 0, 0, 0, 0, "Hexagon V71T with HVX V71 (128-byte)"},
+    {"hexagonv73-hvx", CDISASM_CPU_GROUP_HEXAGON | 26u, 0, 0, 0, 0, "Hexagon V73 with HVX V73 (128-byte)"},
+    {"hexagonv75-hvx", CDISASM_CPU_GROUP_HEXAGON | 27u, 0, 0, 0, 0, "Hexagon V75 with HVX V75 (128-byte)"},
+    {"hexagonv79-hvx", CDISASM_CPU_GROUP_HEXAGON | 28u, 0, 0, 0, 0, "Hexagon V79 with HVX V79 (128-byte)"},
+    {"qdsp6", CDISASM_CPU_GROUP_HEXAGON | 0u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_HPPA
+    {"hppa1.0", CDISASM_CPU_GROUP_HPPA | 0u, 0, 0, 0, 1, "HP PA-RISC 1.0 (big-endian)"},
+    {"hppa", CDISASM_CPU_GROUP_HPPA | 0u, 0, 0, 0, 1, NULL},
+    {"hppa1.1", CDISASM_CPU_GROUP_HPPA | 1u, 0, 0, 0, 1, "HP PA-RISC 1.1"},
+    {"hppa2.0", CDISASM_CPU_GROUP_HPPA | 2u, 0, 0, 0, 1, "HP PA-RISC 2.0 (narrow, 32-bit addresses)"},
+    {"parisc", CDISASM_CPU_GROUP_HPPA | 2u, 0, 0, 0, 1, NULL},
+    {"hppa2.0w", CDISASM_CPU_GROUP_HPPA | 3u, 0, 0, 0, 1, "HP PA-RISC 2.0W (wide, 64-bit addresses)"},
+    {"hppa64", CDISASM_CPU_GROUP_HPPA | 3u, 0, 0, 0, 1, NULL},
+#endif
+#if XXASM_ENABLE_LANAI
+    {"lanai", CDISASM_CPU_GROUP_LANAI | 0u, 0, 0, 0, 1, "Google Lanai (32-bit, big-endian)"},
+#endif
+#if XXASM_ENABLE_M32R
+    {"m32r", CDISASM_CPU_GROUP_M32R | 0u, 0, 0, 0, 1, "Renesas M32R (big-endian)"},
+    {"m32rx", CDISASM_CPU_GROUP_M32R | 1u, 0, 0, 0, 1, "Renesas M32RX (big-endian)"},
+    {"m32r2", CDISASM_CPU_GROUP_M32R | 2u, 0, 0, 0, 1, "Renesas M32R2 (big-endian)"},
+    {"m32rle", CDISASM_CPU_GROUP_M32R | 0u, 1, 0, 0, 0, "Renesas M32R (little-endian)"},
+    {"m32rxle", CDISASM_CPU_GROUP_M32R | 1u, 1, 0, 0, 0, "Renesas M32RX (little-endian)"},
+    {"m32r2le", CDISASM_CPU_GROUP_M32R | 2u, 1, 0, 0, 0, "Renesas M32R2 (little-endian)"},
+#endif
+#if XXASM_ENABLE_MCS51
+    {"8051", CDISASM_CPU_GROUP_MCS51 | 0u, 0, 0, 0, 1, "Intel 8051 (MCS-51)"},
+    {"mcs51", CDISASM_CPU_GROUP_MCS51 | 0u, 0, 0, 0, 1, NULL},
+    {"i8051", CDISASM_CPU_GROUP_MCS51 | 0u, 0, 0, 0, 1, NULL},
+    {"8052", CDISASM_CPU_GROUP_MCS51 | 1u, 0, 0, 0, 1, "Intel 8052 (MCS-51 with timer 2 SFRs)"},
+    {"i8052", CDISASM_CPU_GROUP_MCS51 | 1u, 0, 0, 0, 1, NULL},
+#endif
+#if XXASM_ENABLE_MSP430
+    {"msp430", CDISASM_CPU_GROUP_MSP430 | 0u, 0, 0, 0, 0, "TI MSP430 (16-bit CPU)"},
+    {"generic", CDISASM_CPU_GROUP_MSP430 | 0u, 0, 0, 0, 0, NULL},
+    {"msp430x", CDISASM_CPU_GROUP_MSP430 | 1u, 0, 0, 0, 0, "TI MSP430X: the MSP430 instructions (no 430X extension words)"},
+#endif
+#if XXASM_ENABLE_NS32K
+    {"ns32032", CDISASM_CPU_GROUP_NS32K | 0u, 0, 0, 0, 0, "National Semiconductor NS32032 (+ NS32081 FPU, NS32082 MMU)"},
+    {"ns32332", CDISASM_CPU_GROUP_NS32K | 1u, 0, 0, 0, 0, "National Semiconductor NS32332"},
+    {"ns32532", CDISASM_CPU_GROUP_NS32K | 2u, 0, 0, 0, 0, "National Semiconductor NS32532 (+ NS32381 FPU)"},
+    {"ns32k", CDISASM_CPU_GROUP_NS32K | 0u, 0, 0, 0, 0, NULL},
+    {"ns32000", CDISASM_CPU_GROUP_NS32K | 0u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_PDP11
+    {"pdp11", CDISASM_CPU_GROUP_PDP11 | 0u, 0, 0, 0, 0, "DEC PDP-11, every extension (EIS, FIS, FP11, CIS, ...)"},
+    {"pdp-11", CDISASM_CPU_GROUP_PDP11 | 0u, 0, 0, 0, 0, NULL},
+    {"ka11", CDISASM_CPU_GROUP_PDP11 | 1u, 0, 0, 0, 0, "PDP-11 KA11 (11/15, 11/20): base set"},
+    {"kb11", CDISASM_CPU_GROUP_PDP11 | 2u, 0, 0, 0, 0, "PDP-11 KB11 (11/45, 11/50, 11/55, 11/70): EIS, SPL"},
+    {"kd11a", CDISASM_CPU_GROUP_PDP11 | 3u, 0, 0, 0, 0, "PDP-11 KD11-A (11/35, 11/40): limited EIS"},
+    {"kd11b", CDISASM_CPU_GROUP_PDP11 | 4u, 0, 0, 0, 0, "PDP-11 KD11-B (11/05, 11/10): base set"},
+    {"kd11d", CDISASM_CPU_GROUP_PDP11 | 5u, 0, 0, 0, 0, "PDP-11 KD11-D (11/04): base set"},
+    {"kd11e", CDISASM_CPU_GROUP_PDP11 | 6u, 0, 0, 0, 0, "PDP-11 KD11-E (11/34): EIS, MTPS/MFPS"},
+    {"kd11f", CDISASM_CPU_GROUP_PDP11 | 7u, 0, 0, 0, 0, "PDP-11 KD11-F (11/03): limited EIS, MTPS/MFPS"},
+    {"kd11h", CDISASM_CPU_GROUP_PDP11 | 8u, 0, 0, 0, 0, "PDP-11 KD11-H: limited EIS, MTPS/MFPS"},
+    {"kd11q", CDISASM_CPU_GROUP_PDP11 | 9u, 0, 0, 0, 0, "PDP-11 KD11-Q: limited EIS, MTPS/MFPS"},
+    {"kd11k", CDISASM_CPU_GROUP_PDP11 | 10u, 0, 0, 0, 0, "PDP-11 KD11-K (11/60): EIS, MTPS/MFPS, LDUB/MED/XFC, MFPT"},
+    {"kd11z", CDISASM_CPU_GROUP_PDP11 | 11u, 0, 0, 0, 0, "PDP-11 KD11-Z (11/44): EIS, MTPS/MFPS, MFPT, SPL, CSM"},
+    {"f11", CDISASM_CPU_GROUP_PDP11 | 12u, 0, 0, 0, 0, "PDP-11 F11 (11/23, 11/24): EIS, MTPS/MFPS, MFPT"},
+    {"j11", CDISASM_CPU_GROUP_PDP11 | 13u, 0, 0, 0, 0, "PDP-11 J11 (11/53 ... 11/94): EIS, MTPS/MFPS, MFPT, SPL, CSM, TSTSET/WRTLCK"},
+    {"t11", CDISASM_CPU_GROUP_PDP11 | 14u, 0, 0, 0, 0, "PDP-11 T11 (11/21): limited EIS, MTPS/MFPS"},
+    {"11/34a", CDISASM_CPU_GROUP_PDP11 | 15u, 0, 0, 0, 0, "PDP-11 11/34A: KD11-E with the FP11"},
+#endif
+#if XXASM_ENABLE_RL78
+    {"rl78", CDISASM_CPU_GROUP_RL78 | 0u, 0, 0, 0, 0, "Renesas RL78 (no core flags: G13 instruction set)"},
+    {"rl78-g10", CDISASM_CPU_GROUP_RL78 | 1u, 0, 0, 0, 0, "Renesas RL78-G10 (RL78-S1 core)"},
+    {"rl78-g13", CDISASM_CPU_GROUP_RL78 | 2u, 0, 0, 0, 0, "Renesas RL78-G13 (RL78-S2 core)"},
+    {"rl78-g14", CDISASM_CPU_GROUP_RL78 | 3u, 0, 0, 0, 0, "Renesas RL78-G14 (RL78-S3 core: mulh/div/mac)"},
+#endif
+#if XXASM_ENABLE_RX
+    {"rx", CDISASM_CPU_GROUP_RX | 0u, 0, 0, 0, 0, "Renesas RXv1 with FPU (rxv1)"},
+    {"rxv1", CDISASM_CPU_GROUP_RX | 0u, 0, 0, 0, 0, "Renesas RXv1 with FPU"},
+    {"rxv2", CDISASM_CPU_GROUP_RX | 1u, 0, 0, 0, 0, "Renesas RXv2"},
+    {"rxv3", CDISASM_CPU_GROUP_RX | 2u, 0, 0, 0, 0, "Renesas RXv3"},
+    {"rxv3-dfpu", CDISASM_CPU_GROUP_RX | 3u, 0, 0, 0, 0, "Renesas RXv3 with double-precision FPU"},
+    {"rx100", CDISASM_CPU_GROUP_RX | 4u, 0, 0, 0, 0, "Renesas RX100 (RXv1, no FPU)"},
+    {"rx200", CDISASM_CPU_GROUP_RX | 5u, 0, 0, 0, 0, "Renesas RX200 (RXv1, no FPU)"},
+    {"rx600", CDISASM_CPU_GROUP_RX | 6u, 0, 0, 0, 0, "Renesas RX600 (RXv1 with FPU)"},
+    {"rx610", CDISASM_CPU_GROUP_RX | 7u, 0, 0, 0, 0, "Renesas RX610 (RXv1 with FPU, no MVTIPL)"},
+    {"rx-be", CDISASM_CPU_GROUP_RX | 0u, 1, 0, 0, 0, "Renesas RXv1, big-endian data"},
+    {"rxv2-be", CDISASM_CPU_GROUP_RX | 1u, 1, 0, 0, 0, "Renesas RXv2, big-endian data"},
+    {"rxv3-be", CDISASM_CPU_GROUP_RX | 2u, 1, 0, 0, 0, "Renesas RXv3, big-endian data"},
+    {"rxv3-dfpu-be", CDISASM_CPU_GROUP_RX | 3u, 1, 0, 0, 0, "Renesas RXv3 with DFPU, big-endian data"},
+    {"rx100-be", CDISASM_CPU_GROUP_RX | 4u, 1, 0, 0, 0, "Renesas RX100, big-endian data"},
+    {"rx200-be", CDISASM_CPU_GROUP_RX | 5u, 1, 0, 0, 0, "Renesas RX200, big-endian data"},
+    {"rx600-be", CDISASM_CPU_GROUP_RX | 6u, 1, 0, 0, 0, "Renesas RX600, big-endian data"},
+    {"rx610-be", CDISASM_CPU_GROUP_RX | 7u, 1, 0, 0, 0, "Renesas RX610, big-endian data"},
+#endif
+#if XXASM_ENABLE_SH
+    {"sh", CDISASM_CPU_GROUP_SH | 0u, 0, 0, 0, 0, "SH-1, little-endian"},
+    {"sheb", CDISASM_CPU_GROUP_SH | 0u, 0, 0, 0, 1, "SH-1, big-endian"},
+    {"shel", CDISASM_CPU_GROUP_SH | 0u, 0, 0, 0, 0, NULL},
+    {"sh2", CDISASM_CPU_GROUP_SH | 1u, 0, 0, 0, 0, "SH-2, little-endian"},
+    {"sh2eb", CDISASM_CPU_GROUP_SH | 1u, 0, 0, 0, 1, "SH-2, big-endian"},
+    {"sh2el", CDISASM_CPU_GROUP_SH | 1u, 0, 0, 0, 0, NULL},
+    {"sh2e", CDISASM_CPU_GROUP_SH | 2u, 0, 0, 0, 0, "SH-2E (SH-2 + single-precision FPU), little-endian"},
+    {"sh2eeb", CDISASM_CPU_GROUP_SH | 2u, 0, 0, 0, 1, "SH-2E (SH-2 + single-precision FPU), big-endian"},
+    {"sh2eel", CDISASM_CPU_GROUP_SH | 2u, 0, 0, 0, 0, NULL},
+    {"sh-dsp", CDISASM_CPU_GROUP_SH | 3u, 0, 0, 0, 0, "SH-DSP (SH-2 + DSP), little-endian"},
+    {"sh-dspeb", CDISASM_CPU_GROUP_SH | 3u, 0, 0, 0, 1, "SH-DSP (SH-2 + DSP), big-endian"},
+    {"sh-dspel", CDISASM_CPU_GROUP_SH | 3u, 0, 0, 0, 0, NULL},
+    {"sh3", CDISASM_CPU_GROUP_SH | 4u, 0, 0, 0, 0, "SH-3, little-endian"},
+    {"sh3eb", CDISASM_CPU_GROUP_SH | 4u, 0, 0, 0, 1, "SH-3, big-endian"},
+    {"sh3el", CDISASM_CPU_GROUP_SH | 4u, 0, 0, 0, 0, NULL},
+    {"sh3-nommu", CDISASM_CPU_GROUP_SH | 5u, 0, 0, 0, 0, "SH-3 without MMU, little-endian"},
+    {"sh3-nommueb", CDISASM_CPU_GROUP_SH | 5u, 0, 0, 0, 1, "SH-3 without MMU, big-endian"},
+    {"sh3-nommuel", CDISASM_CPU_GROUP_SH | 5u, 0, 0, 0, 0, NULL},
+    {"sh3-dsp", CDISASM_CPU_GROUP_SH | 6u, 0, 0, 0, 0, "SH3-DSP, little-endian"},
+    {"sh3-dspeb", CDISASM_CPU_GROUP_SH | 6u, 0, 0, 0, 1, "SH3-DSP, big-endian"},
+    {"sh3-dspel", CDISASM_CPU_GROUP_SH | 6u, 0, 0, 0, 0, NULL},
+    {"sh3e", CDISASM_CPU_GROUP_SH | 7u, 0, 0, 0, 0, "SH-3E (SH-3 + FPU), little-endian"},
+    {"sh3eeb", CDISASM_CPU_GROUP_SH | 7u, 0, 0, 0, 1, "SH-3E (SH-3 + FPU), big-endian"},
+    {"sh3eel", CDISASM_CPU_GROUP_SH | 7u, 0, 0, 0, 0, NULL},
+    {"sh4", CDISASM_CPU_GROUP_SH | 8u, 0, 0, 0, 0, "SH-4, little-endian"},
+    {"sh4eb", CDISASM_CPU_GROUP_SH | 8u, 0, 0, 0, 1, "SH-4, big-endian"},
+    {"sh4el", CDISASM_CPU_GROUP_SH | 8u, 0, 0, 0, 0, NULL},
+    {"sh4a", CDISASM_CPU_GROUP_SH | 9u, 0, 0, 0, 0, "SH-4A, little-endian"},
+    {"sh4aeb", CDISASM_CPU_GROUP_SH | 9u, 0, 0, 0, 1, "SH-4A, big-endian"},
+    {"sh4ael", CDISASM_CPU_GROUP_SH | 9u, 0, 0, 0, 0, NULL},
+    {"sh4al-dsp", CDISASM_CPU_GROUP_SH | 10u, 0, 0, 0, 0, "SH4AL-DSP, little-endian"},
+    {"sh4al-dspeb", CDISASM_CPU_GROUP_SH | 10u, 0, 0, 0, 1, "SH4AL-DSP, big-endian"},
+    {"sh4al-dspel", CDISASM_CPU_GROUP_SH | 10u, 0, 0, 0, 0, NULL},
+    {"sh4-nofpu", CDISASM_CPU_GROUP_SH | 11u, 0, 0, 0, 0, "SH-4 without FPU, little-endian"},
+    {"sh4-nofpueb", CDISASM_CPU_GROUP_SH | 11u, 0, 0, 0, 1, "SH-4 without FPU, big-endian"},
+    {"sh4-nofpuel", CDISASM_CPU_GROUP_SH | 11u, 0, 0, 0, 0, NULL},
+    {"sh4-nommu-nofpu", CDISASM_CPU_GROUP_SH | 12u, 0, 0, 0, 0, "SH-4 without MMU or FPU, little-endian"},
+    {"sh4-nommu-nofpueb", CDISASM_CPU_GROUP_SH | 12u, 0, 0, 0, 1, "SH-4 without MMU or FPU, big-endian"},
+    {"sh4-nommu-nofpuel", CDISASM_CPU_GROUP_SH | 12u, 0, 0, 0, 0, NULL},
+    {"sh4a-nofpu", CDISASM_CPU_GROUP_SH | 13u, 0, 0, 0, 0, "SH-4A without FPU, little-endian"},
+    {"sh4a-nofpueb", CDISASM_CPU_GROUP_SH | 13u, 0, 0, 0, 1, "SH-4A without FPU, big-endian"},
+    {"sh4a-nofpuel", CDISASM_CPU_GROUP_SH | 13u, 0, 0, 0, 0, NULL},
+    {"sh2a", CDISASM_CPU_GROUP_SH | 14u, 0, 0, 0, 0, "SH-2A (with FPU), little-endian"},
+    {"sh2aeb", CDISASM_CPU_GROUP_SH | 14u, 0, 0, 0, 1, "SH-2A (with FPU), big-endian"},
+    {"sh2ael", CDISASM_CPU_GROUP_SH | 14u, 0, 0, 0, 0, NULL},
+    {"sh2a-nofpu", CDISASM_CPU_GROUP_SH | 15u, 0, 0, 0, 0, "SH-2A without FPU, little-endian"},
+    {"sh2a-nofpueb", CDISASM_CPU_GROUP_SH | 15u, 0, 0, 0, 1, "SH-2A without FPU, big-endian"},
+    {"sh2a-nofpuel", CDISASM_CPU_GROUP_SH | 15u, 0, 0, 0, 0, NULL},
+    {"sh2a-nofpu-or-sh4-nommu-nofpu", CDISASM_CPU_GROUP_SH | 16u, 0, 0, 0, 0, "common subset of SH-2A-nofpu and SH-4-nommu-nofpu, little-endian"},
+    {"sh2a-nofpu-or-sh4-nommu-nofpueb", CDISASM_CPU_GROUP_SH | 16u, 0, 0, 0, 1, "common subset of SH-2A-nofpu and SH-4-nommu-nofpu, big-endian"},
+    {"sh2a-nofpu-or-sh4-nommu-nofpuel", CDISASM_CPU_GROUP_SH | 16u, 0, 0, 0, 0, NULL},
+    {"sh2a-nofpu-or-sh3-nommu", CDISASM_CPU_GROUP_SH | 17u, 0, 0, 0, 0, "common subset of SH-2A-nofpu and SH-3-nommu, little-endian"},
+    {"sh2a-nofpu-or-sh3-nommueb", CDISASM_CPU_GROUP_SH | 17u, 0, 0, 0, 1, "common subset of SH-2A-nofpu and SH-3-nommu, big-endian"},
+    {"sh2a-nofpu-or-sh3-nommuel", CDISASM_CPU_GROUP_SH | 17u, 0, 0, 0, 0, NULL},
+    {"sh2a-or-sh4", CDISASM_CPU_GROUP_SH | 18u, 0, 0, 0, 0, "common subset of SH-2A and SH-4, little-endian"},
+    {"sh2a-or-sh4eb", CDISASM_CPU_GROUP_SH | 18u, 0, 0, 0, 1, "common subset of SH-2A and SH-4, big-endian"},
+    {"sh2a-or-sh4el", CDISASM_CPU_GROUP_SH | 18u, 0, 0, 0, 0, NULL},
+    {"sh2a-or-sh3e", CDISASM_CPU_GROUP_SH | 19u, 0, 0, 0, 0, "common subset of SH-2A and SH-3E, little-endian"},
+    {"sh2a-or-sh3eeb", CDISASM_CPU_GROUP_SH | 19u, 0, 0, 0, 1, "common subset of SH-2A and SH-3E, big-endian"},
+    {"sh2a-or-sh3eel", CDISASM_CPU_GROUP_SH | 19u, 0, 0, 0, 0, NULL},
+    {"sh1", CDISASM_CPU_GROUP_SH | 0u, 0, 0, 0, 0, NULL},
+    {"sh1eb", CDISASM_CPU_GROUP_SH | 0u, 0, 0, 0, 1, NULL},
+#endif
+#if XXASM_ENABLE_SPARC
+    {"sparc", CDISASM_CPU_GROUP_SPARC | 0u, 32, 0, 0, 1, "SPARC V8 (32-bit, big-endian)"},
+    {"sparcv8", CDISASM_CPU_GROUP_SPARC | 0u, 32, 0, 0, 1, "SPARC V8 (32-bit, big-endian)"},
+    {"sparcel", CDISASM_CPU_GROUP_SPARC | 8u, 32, 0, 0, 0, "SPARC V8 (32-bit, little-endian)"},
+    {"leon2", CDISASM_CPU_GROUP_SPARC | 0u, 32, 0, 0, 1, "LEON2 (SPARC V8)"},
+    {"leon3", CDISASM_CPU_GROUP_SPARC | 0u, 32, 0, 0, 1, "LEON3 (SPARC V8)"},
+    {"leon4", CDISASM_CPU_GROUP_SPARC | 1u, 32, 0, 0, 1, "LEON4 (SPARC V8 + casa)"},
+    {"gr712rc", CDISASM_CPU_GROUP_SPARC | 1u, 32, 0, 0, 1, "GR712RC (LEON3FT, V8 + casa)"},
+    {"gr740", CDISASM_CPU_GROUP_SPARC | 1u, 32, 0, 0, 1, "GR740 (LEON4, V8 + casa)"},
+    {"sparcv9", CDISASM_CPU_GROUP_SPARC | 2u, 64, 0, 0, 1, "SPARC V9 (64-bit)"},
+    {"sparc64", CDISASM_CPU_GROUP_SPARC | 2u, 64, 0, 0, 1, "SPARC V9 (64-bit)"},
+    {"ultrasparc", CDISASM_CPU_GROUP_SPARC | 3u, 64, 0, 0, 1, "UltraSPARC (V9 + VIS)"},
+    {"ultrasparc3", CDISASM_CPU_GROUP_SPARC | 4u, 64, 0, 0, 1, "UltraSPARC III (V9 + VIS2)"},
+    {"niagara", CDISASM_CPU_GROUP_SPARC | 5u, 64, 0, 0, 1, "UltraSPARC T1 (UA2005)"},
+    {"niagara2", CDISASM_CPU_GROUP_SPARC | 5u, 64, 0, 0, 1, "UltraSPARC T2 (UA2005)"},
+    {"niagara3", CDISASM_CPU_GROUP_SPARC | 6u, 64, 0, 0, 1, "SPARC T3 (VIS3, UA2007)"},
+    {"niagara4", CDISASM_CPU_GROUP_SPARC | 7u, 64, 0, 0, 1, "SPARC T4 (OSA2011, crypto)"},
+#endif
+#if XXASM_ENABLE_TRICORE
+    {"tricore", CDISASM_CPU_GROUP_TRICORE | 0u, 0, 0, 0, 0, "Infineon TriCore 1.6.2 (AURIX TC3xx)"},
+    {"tc1.6.2", CDISASM_CPU_GROUP_TRICORE | 0u, 0, 0, 0, 0, NULL},
+    {"tc162", CDISASM_CPU_GROUP_TRICORE | 0u, 0, 0, 0, 0, NULL},
+    {"aurix", CDISASM_CPU_GROUP_TRICORE | 0u, 0, 0, 0, 0, NULL},
+    {"tc1.6.1", CDISASM_CPU_GROUP_TRICORE | 6u, 0, 0, 0, 0, "TriCore 1.6.1 (AURIX TC2xx)"},
+    {"tc161", CDISASM_CPU_GROUP_TRICORE | 6u, 0, 0, 0, 0, NULL},
+    {"tc1.6", CDISASM_CPU_GROUP_TRICORE | 5u, 0, 0, 0, 0, "TriCore 1.6"},
+    {"tc16", CDISASM_CPU_GROUP_TRICORE | 5u, 0, 0, 0, 0, NULL},
+    {"tc1.3.1", CDISASM_CPU_GROUP_TRICORE | 4u, 0, 0, 0, 0, "TriCore 1.3.1"},
+    {"tc131", CDISASM_CPU_GROUP_TRICORE | 4u, 0, 0, 0, 0, NULL},
+    {"tc1.3", CDISASM_CPU_GROUP_TRICORE | 3u, 0, 0, 0, 0, "TriCore 1.3"},
+    {"tc13", CDISASM_CPU_GROUP_TRICORE | 3u, 0, 0, 0, 0, NULL},
+    {"tc1.2", CDISASM_CPU_GROUP_TRICORE | 2u, 0, 0, 0, 0, "TriCore 1.2"},
+    {"tc12", CDISASM_CPU_GROUP_TRICORE | 2u, 0, 0, 0, 0, NULL},
+    {"tc1.1", CDISASM_CPU_GROUP_TRICORE | 1u, 0, 0, 0, 0, "TriCore 1.1 (its own 16-bit opcode map)"},
+    {"tc11", CDISASM_CPU_GROUP_TRICORE | 1u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_V850
+    {"v850", CDISASM_CPU_GROUP_V850 | 0u, 0, 0, 0, 0, "NEC/Renesas V850"},
+    {"v850-rh850", CDISASM_CPU_GROUP_V850 | 0u, 0, 0, 0, 0, NULL},
+    {"v850e", CDISASM_CPU_GROUP_V850 | 1u, 0, 0, 0, 0, "NEC/Renesas V850E / V850E1"},
+    {"v850e1", CDISASM_CPU_GROUP_V850 | 1u, 0, 0, 0, 0, NULL},
+    {"v850e2", CDISASM_CPU_GROUP_V850 | 2u, 0, 0, 0, 0, "Renesas V850E2"},
+    {"v850e2v3", CDISASM_CPU_GROUP_V850 | 3u, 0, 0, 0, 0, "Renesas V850E2V3 (FPU)"},
+    {"v850e3v5", CDISASM_CPU_GROUP_V850 | 4u, 0, 0, 0, 0, "Renesas V850E3V5 / RH850 (= V850E2V4)"},
+    {"v850e2v4", CDISASM_CPU_GROUP_V850 | 4u, 0, 0, 0, 0, NULL},
+#endif
+#if XXASM_ENABLE_VAX
+    {"vax", CDISASM_CPU_GROUP_VAX | 0u, 0, 0, 0, 0, "DEC VAX (F, D, G and H floating point)"},
+#endif
+#if XXASM_ENABLE_VE
+    {"ve", CDISASM_CPU_GROUP_VE | 0u, 0, 0, 0, 0, "NEC SX-Aurora Vector Engine (64-bit, little-endian)"},
+    {"sx-aurora", CDISASM_CPU_GROUP_VE | 0u, 0, 0, 0, 0, "NEC SX-Aurora Vector Engine"},
+#endif
+#if XXASM_ENABLE_XCORE
+    {"xcore", CDISASM_CPU_GROUP_XCORE | 0u, 0, 0, 0, 0, "XMOS XCore XS1 (16/32-bit, little-endian)"},
+    {"xs1b-generic", CDISASM_CPU_GROUP_XCORE | 0u, 0, 0, 0, 0, "XMOS XCore XS1 (LLVM's CPU name)"},
+#endif
+#if XXASM_ENABLE_XTENSA
+    {"xtensa", CDISASM_CPU_GROUP_XTENSA | 0u, 0, 0, 0, 0, "Xtensa, every option LLVM 21 knows"},
+    {"xtensa-generic", CDISASM_CPU_GROUP_XTENSA | 1u, 0, 0, 0, 0, "Xtensa core ISA (LLVM's generic CPU)"},
+    {"esp32", CDISASM_CPU_GROUP_XTENSA | 2u, 0, 0, 0, 0, "Xtensa LX6 as in the ESP32"},
+    {"esp32s2", CDISASM_CPU_GROUP_XTENSA | 3u, 0, 0, 0, 0, "Xtensa LX7 as in the ESP32-S2 (no FP, MAC16, loops)"},
+    {"esp32-s2", CDISASM_CPU_GROUP_XTENSA | 3u, 0, 0, 0, 0, NULL},
+    {"esp8266", CDISASM_CPU_GROUP_XTENSA | 4u, 0, 0, 0, 0, "Xtensa LX106 as in the ESP8266"},
+#endif
+#if XXASM_ENABLE_Z8000
+    {"z8001", CDISASM_CPU_GROUP_Z8000 | 0u, 0, 0, 0, 1, "Zilog Z8001 (segmented)"},
+    {"z8002", CDISASM_CPU_GROUP_Z8000 | 1u, 0, 0, 0, 1, "Zilog Z8002 (non-segmented)"},
+    {"z8000", CDISASM_CPU_GROUP_Z8000 | 1u, 0, 0, 0, 1, NULL},
+    {"z8k", CDISASM_CPU_GROUP_Z8000 | 1u, 0, 0, 0, 1, NULL},
+#endif
 #if XXASM_ENABLE_IA64
     {"ia64", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
     {"ia64-sdm23", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
@@ -1160,6 +1756,175 @@ static const xc_named_processor xc_processors[] = {
     {"vb5pcode", XXASM_PROCESSOR_VB5PCODE, 5, 0, 0, 0, "Visual Basic 5 P-code (raw procedure)"},
     {"vb6pcode", XXASM_PROCESSOR_VB6PCODE, 6, 0, 0, 0, "Visual Basic 6 P-code (raw procedure)"},
 #endif
+#if XXASM_USE_VBAPCODE
+    {"vba3pcode", XXASM_PROCESSOR_VBAPCODE(3), 3, 0, 0, 0, "VBA 3 p-code (Excel 5, Office 95)"},
+    {"vba5pcode", XXASM_PROCESSOR_VBAPCODE(5), 5, 0, 0, 0, "VBA 5 p-code (Office 97)"},
+    {"vba6pcode", XXASM_PROCESSOR_VBAPCODE(6), 6, 0, 0, 0, "VBA 6 p-code (Office 2000-2007)"},
+    {"vba7pcode", XXASM_PROCESSOR_VBAPCODE(7), 7, 0, 0, 0, "VBA 7 p-code (32-bit Office 2010 and later)"},
+    {"vba7-64pcode", XXASM_PROCESSOR_VBAPCODE(0x107), 0x107, 0, 0, 0, "VBA 7 p-code (64-bit Office 2010 and later)"},
+    {"vba5pcode-be", XXASM_PROCESSOR_VBAPCODE(0x205), 0x205, 0, 0, 0, "VBA 5 p-code, big-endian (Office 98 Mac)"},
+    {"vba6pcode-be", XXASM_PROCESSOR_VBAPCODE(0x206), 0x206, 0, 0, 0, "VBA 6 p-code, big-endian (Office 2001/2004 Mac)"},
+#endif
+#if XXASM_USE_XLM
+    {"xlm", XXASM_PROCESSOR_XLM, 8, 0, 0, 0, "Excel 4.0 macro formula tokens (BIFF8)"},
+#endif
+#if XXASM_USE_ZMACHINE
+    {"zmachine", XXASM_PROCESSOR_ZMACHINE(5), 5, 0, 0, 0, "Z-machine code, story file version 5 (Inform default)"},
+    {"zmachine1", XXASM_PROCESSOR_ZMACHINE(1), 1, 0, 0, 0, "Z-machine code, story file version 1"},
+    {"zmachine2", XXASM_PROCESSOR_ZMACHINE(2), 2, 0, 0, 0, "Z-machine code, story file version 2"},
+    {"zmachine3", XXASM_PROCESSOR_ZMACHINE(3), 3, 0, 0, 0, "Z-machine code, story file version 3"},
+    {"zmachine4", XXASM_PROCESSOR_ZMACHINE(4), 4, 0, 0, 0, "Z-machine code, story file version 4"},
+    {"zmachine5", XXASM_PROCESSOR_ZMACHINE(5), 5, 0, 0, 0, NULL},
+    {"zmachine6", XXASM_PROCESSOR_ZMACHINE(6), 6, 0, 0, 0, "Z-machine code, story file version 6"},
+    {"zmachine7", XXASM_PROCESSOR_ZMACHINE(7), 7, 0, 0, 0, "Z-machine code, story file version 7"},
+    {"zmachine8", XXASM_PROCESSOR_ZMACHINE(8), 8, 0, 0, 0, "Z-machine code, story file version 8"},
+#endif
+#if XXASM_USE_TRUETYPE
+    {"truetype", XXASM_PROCESSOR_TRUETYPE(1), 1, 0, 0, 0, "TrueType hinting instructions (fpgm, prep, glyf)"},
+#endif
+#if XXASM_USE_TCL
+    {"tcl86", XXASM_PROCESSOR_TCL(0x0806), 0x0806, 0, 0, 0, "Tcl 8.6 bytecode"},
+    {"tcl90", XXASM_PROCESSOR_TCL(0x0900), 0x0900, 0, 0, 0, "Tcl 9.0 bytecode"},
+    {"tcl", XXASM_PROCESSOR_TCL(0x0900), 0x0900, 0, 0, 0, "Tcl bytecode (9.0)"},
+#endif
+#if XXASM_USE_SPIRV
+    {"spirv", XXASM_PROCESSOR_SPIRV(1), 1, 0, 0, 0, "SPIR-V instructions (spirv-dis/spirv-as text, little-endian words)"},
+    {"spirv-be", XXASM_PROCESSOR_SPIRV(2), 2, 0, 0, 0, "SPIR-V instructions, big-endian words"},
+#endif
+#if XXASM_USE_SPIDERMONKEY
+    {"spidermonkey", XXASM_PROCESSOR_SPIDERMONKEY(162), 162, 0, 0, 0, "SpiderMonkey 162 bytecode (JSOp)"},
+    {"spidermonkey162", XXASM_PROCESSOR_SPIDERMONKEY(162), 162, 0, 0, 0, NULL},
+#endif
+#if XXASM_USE_SBPF
+    {"sbpf", XXASM_PROCESSOR_SBPF(0x03), 0x03, 0, 0, 0, "Solana sBPF, SBPFv3 (static syscalls, JMP32)"},
+    {"sbpfv0", XXASM_PROCESSOR_SBPF(0x00), 0x00, 0, 0, 0, "Solana sBPF, SBPFv0 (legacy)"},
+    {"sbpfv1", XXASM_PROCESSOR_SBPF(0x01), 0x01, 0, 0, 0, "Solana sBPF, SBPFv1 (dynamic stack frames)"},
+    {"sbpfv2", XXASM_PROCESSOR_SBPF(0x02), 0x02, 0, 0, 0, "Solana sBPF, SBPFv2 (PQR, moved memory classes, hor64)"},
+    {"sbpfv3", XXASM_PROCESSOR_SBPF(0x03), 0x03, 0, 0, 0, "Solana sBPF, SBPFv3"},
+    {"sbpfv4", XXASM_PROCESSOR_SBPF(0x04), 0x04, 0, 0, 0, "Solana sBPF, SBPFv4 (SBPFv3 instructions)"},
+#endif
+#if XXASM_USE_PICKLE
+    {"pickle", XXASM_PROCESSOR_PICKLE(5), 5, 0, 0, 0, "Python pickle opcodes, protocols 0-5"},
+    {"pickle0", XXASM_PROCESSOR_PICKLE(0), 0, 0, 0, 0, "Python pickle, protocol 0 opcodes only"},
+    {"pickle1", XXASM_PROCESSOR_PICKLE(1), 1, 0, 0, 0, "Python pickle, protocols 0-1"},
+    {"pickle2", XXASM_PROCESSOR_PICKLE(2), 2, 0, 0, 0, "Python pickle, protocols 0-2"},
+    {"pickle3", XXASM_PROCESSOR_PICKLE(3), 3, 0, 0, 0, "Python pickle, protocols 0-3"},
+    {"pickle4", XXASM_PROCESSOR_PICKLE(4), 4, 0, 0, 0, "Python pickle, protocols 0-4"},
+    {"pickle5", XXASM_PROCESSOR_PICKLE(5), 5, 0, 0, 0, NULL},
+#endif
+#if XXASM_USE_NEKO
+    {"neko", XXASM_PROCESSOR_NEKO(2), 2, 0, 0, 0, "Neko VM bytecode"},
+#endif
+#if XXASM_USE_MOVE
+    {"move", XXASM_PROCESSOR_MOVE(0x05), 0x05, 0, 0, 0, "Move bytecode, binary version 5 (Aptos, Sui, Diem)"},
+    {"movev1", XXASM_PROCESSOR_MOVE(0x01), 0x01, 0, 0, 0, "Move bytecode, binary version 1"},
+    {"movev2", XXASM_PROCESSOR_MOVE(0x02), 0x02, 0, 0, 0, "Move bytecode, binary version 2"},
+    {"movev3", XXASM_PROCESSOR_MOVE(0x03), 0x03, 0, 0, 0, "Move bytecode, binary version 3"},
+    {"movev4", XXASM_PROCESSOR_MOVE(0x04), 0x04, 0, 0, 0, "Move bytecode, binary version 4 (vector instructions)"},
+    {"movev5", XXASM_PROCESSOR_MOVE(0x05), 0x05, 0, 0, 0, "Move bytecode, binary version 5"},
+#endif
+#if XXASM_USE_LUAU
+    {"luau", XXASM_PROCESSOR_LUAU(14), 14, 0, 0, 0, "Luau bytecode version 14 (Luau 0.751)"},
+    {"luau3", XXASM_PROCESSOR_LUAU(3), 3, 0, 0, 0, "Luau bytecode version 3"},
+    {"luau4", XXASM_PROCESSOR_LUAU(4), 4, 0, 0, 0, "Luau bytecode version 4 (IDIV)"},
+    {"luau5", XXASM_PROCESSOR_LUAU(5), 5, 0, 0, 0, "Luau bytecode version 5 (SUBRK, DIVRK)"},
+    {"luau6", XXASM_PROCESSOR_LUAU(6), 6, 0, 0, 0, "Luau bytecode version 6 (FASTCALL3)"},
+    {"luau7", XXASM_PROCESSOR_LUAU(7), 7, 0, 0, 0, "Luau bytecode version 7"},
+    {"luau8", XXASM_PROCESSOR_LUAU(8), 8, 0, 0, 0, "Luau bytecode version 8"},
+    {"luau9", XXASM_PROCESSOR_LUAU(9), 9, 0, 0, 0, "Luau bytecode version 9 (userdata field access)"},
+    {"luau10", XXASM_PROCESSOR_LUAU(10), 10, 0, 0, 0, "Luau bytecode version 10 (NEWCLASSMEMBER)"},
+    {"luau11", XXASM_PROCESSOR_LUAU(11), 11, 0, 0, 0, "Luau bytecode version 11 (CALLFB, CMPPROTO)"},
+    {"luau12", XXASM_PROCESSOR_LUAU(12), 12, 0, 0, 0, "Luau bytecode version 12"},
+    {"luau13", XXASM_PROCESSOR_LUAU(13), 13, 0, 0, 0, "Luau bytecode version 13"},
+    {"luau14", XXASM_PROCESSOR_LUAU(14), 14, 0, 0, 0, "Luau bytecode version 14 (FASTPCALL)"},
+    {"luau100", XXASM_PROCESSOR_LUAU(100), 100, 0, 0, 0, "Luau class bytecode (version 100, experimental)"},
+    {"luau-classes", XXASM_PROCESSOR_LUAU(100), 100, 0, 0, 0, NULL},
+#endif
+#if XXASM_USE_LLVMBC
+    {"llvmbc", XXASM_PROCESSOR_LLVMBC(1), 1, 0, 0, 0, "LLVM bitcode (bitstream, LLVM IR names)"},
+    {"llvmbc-generic", XXASM_PROCESSOR_LLVMBC(2), 2, 0, 0, 0, "LLVM bitstream (any magic, BLOCKINFO names only)"},
+    {"bitstream", XXASM_PROCESSOR_LLVMBC(2), 2, 0, 0, 0, NULL},
+#endif
+#if XXASM_USE_LINGO
+    {"lingo", XXASM_PROCESSOR_LINGO(1200), 1200, 0, 0, 0, "Director Lingo bytecode (Director 4-12)"},
+#endif
+#if XXASM_USE_JSC
+    {"jsc", XXASM_PROCESSOR_JSC(248), 248, 0, 0, 0, "JavaScriptCore bytecode (WebKitGTK 2.48 BytecodeList.rb)"},
+#endif
+#if XXASM_USE_JAVACARD
+    {"javacard", XXASM_PROCESSOR_JAVACARD(0), 0, 0, 0, 0, "Java Card bytecode (JCVM 3.x CAP Method component)"},
+#endif
+#if XXASM_USE_HASHLINK
+    {"hashlink", XXASM_PROCESSOR_HASHLINK(5), 5, 0, 0, 0, "HashLink bytecode (versions 5-7)"},
+    {"hashlink4", XXASM_PROCESSOR_HASHLINK(4), 4, 0, 0, 0, "HashLink bytecode (versions 2-4)"},
+#endif
+#if XXASM_USE_HARBOUR
+    {"harbour", XXASM_PROCESSOR_HARBOUR(3), 3, 0, 0, 0, "Harbour 3.x p-code (HRB 2)"},
+#endif
+#if XXASM_USE_GLULX
+    {"glulx", XXASM_PROCESSOR_GLULX(0), 0, 0, 0, 0, "Glulx code (Glulx VM specification 3.1.3)"},
+#endif
+#if XXASM_USE_GAMEMAKER
+    {"gamemaker13", XXASM_PROCESSOR_GAMEMAKER(13), 13, 0, 0, 0, "GameMaker VM bytecode 13 (GM:Studio 1.x)"},
+    {"gamemaker14", XXASM_PROCESSOR_GAMEMAKER(14), 14, 0, 0, 0, "GameMaker VM bytecode 14 (GM:Studio 1.x)"},
+    {"gamemaker15", XXASM_PROCESSOR_GAMEMAKER(15), 15, 0, 0, 0, "GameMaker VM bytecode 15 (GM:Studio 1.4)"},
+    {"gamemaker16", XXASM_PROCESSOR_GAMEMAKER(16), 16, 0, 0, 0, "GameMaker VM bytecode 16 (GM:Studio 1.4, GMS2)"},
+    {"gamemaker17", XXASM_PROCESSOR_GAMEMAKER(17), 17, 0, 0, 0, "GameMaker VM bytecode 17 (GameMaker 2.3+)"},
+    {"gamemaker", XXASM_PROCESSOR_GAMEMAKER(17), 17, 0, 0, 0, "GameMaker VM bytecode (17)"},
+#endif
+#if XXASM_USE_FAS
+    {"fas", XXASM_PROCESSOR_FAS(1), 1, 0, 0, 0, "AutoLISP FAS bytecode"},
+#endif
+#if XXASM_USE_ELC
+    {"elc", XXASM_PROCESSOR_ELC(30), 30, 0, 0, 0, "Emacs Lisp byte-code (Emacs 26-30 opcode set)"},
+    {"elc30", XXASM_PROCESSOR_ELC(30), 30, 0, 0, 0, NULL},
+    {"elc26", XXASM_PROCESSOR_ELC(26), 26, 0, 0, 0, "Emacs Lisp byte-code, Emacs 26 (switch)"},
+    {"elc25", XXASM_PROCESSOR_ELC(25), 25, 0, 0, 0, "Emacs Lisp byte-code, Emacs 24.4-25 (handlers, relative jumps)"},
+    {"elc24", XXASM_PROCESSOR_ELC(24), 24, 0, 0, 0, "Emacs Lisp byte-code, Emacs 24.1-24.3 (lexical binding)"},
+    {"elc19", XXASM_PROCESSOR_ELC(19), 19, 0, 0, 0, "Emacs Lisp byte-code, Emacs 19-23 (dynamic binding only)"},
+#endif
+#if XXASM_USE_DART
+    {"dart", XXASM_PROCESSOR_DART(3), 3, 0, 0, 0, "Dart bytecode format 3 (dart2bytecode, Dart SDK 3.14)"},
+    {"dbc3", XXASM_PROCESSOR_DART(3), 3, 0, 0, 0, NULL},
+#endif
+#if XXASM_USE_CFF
+    {"cff", XXASM_PROCESSOR_CFF(1), 1, 0, 0, 0, "CFF Type 2 charstrings"},
+    {"cff2", XXASM_PROCESSOR_CFF(2), 2, 0, 0, 0, "CFF2 charstrings"},
+#endif
+#if XXASM_USE_CBPF
+    {"cbpf", XXASM_PROCESSOR_CBPF(0), 0, 0, 0, 0, "classic BPF, little-endian, Linux names (sock_filter, seccomp)"},
+    {"cbpf-be", XXASM_PROCESSOR_CBPF(1), 1, 0, 0, 0, "classic BPF, big-endian, Linux names"},
+    {"cbpf-bsd", XXASM_PROCESSOR_CBPF(2), 2, 0, 0, 0, "classic BPF, little-endian, BSD bpf"},
+    {"cbpf-bsd-be", XXASM_PROCESSOR_CBPF(3), 3, 0, 0, 0, "classic BPF, big-endian, BSD bpf"},
+#endif
+#if XXASM_USE_BTCSCRIPT
+    {"btcscript", XXASM_PROCESSOR_BTCSCRIPT(0), 0, 0, 0, 0, "Bitcoin Script (legacy, P2SH, witness v0)"},
+    {"tapscript", XXASM_PROCESSOR_BTCSCRIPT(1), 1, 0, 0, 0, "Bitcoin tapscript (BIP 342)"},
+#endif
+#if XXASM_USE_ANGELSCRIPT
+    {"angelscript", XXASM_PROCESSOR_ANGELSCRIPT(0x027), 0x027, 0, 0, 0, "AngelScript 2.39 saved-bytecode instructions"},
+    {"angelscript-stripped", XXASM_PROCESSOR_ANGELSCRIPT(0x427), 0x427, 0, 0, 0, NULL},
+    {"angelscript32", XXASM_PROCESSOR_ANGELSCRIPT(0x127), 0x127, 0, 0, 0, "AngelScript 2.39 in-memory bytecode, 32-bit pointers"},
+    {"angelscript64", XXASM_PROCESSOR_ANGELSCRIPT(0x227), 0x227, 0, 0, 0, "AngelScript 2.39 in-memory bytecode, 64-bit pointers"},
+#endif
+#if XXASM_USE_AMX
+    {"amx", XXASM_PROCESSOR_AMX(0x40B), 0x40B, 0, 0, 0, "Pawn AMX P-code, file version 11 (Pawn 4), 32-bit cells"},
+    {"amx11", XXASM_PROCESSOR_AMX(0x40B), 0x40B, 0, 0, 0, NULL},
+    {"amx11-16", XXASM_PROCESSOR_AMX(0x20B), 0x20B, 0, 0, 0, "Pawn AMX P-code, file version 11, 16-bit cells"},
+    {"amx11-64", XXASM_PROCESSOR_AMX(0x80B), 0x80B, 0, 0, 0, "Pawn AMX P-code, file version 11, 64-bit cells"},
+    {"amx10", XXASM_PROCESSOR_AMX(0x40A), 0x40A, 0, 0, 0, "Pawn AMX P-code, file version 10 (Pawn 3.3), 32-bit cells"},
+    {"amx10-16", XXASM_PROCESSOR_AMX(0x20A), 0x20A, 0, 0, 0, NULL},
+    {"amx10-64", XXASM_PROCESSOR_AMX(0x80A), 0x80A, 0, 0, 0, NULL},
+    {"amx9", XXASM_PROCESSOR_AMX(0x409), 0x409, 0, 0, 0, "Pawn AMX P-code, file version 9 (Pawn 3.2 macro opcodes), 32-bit cells"},
+    {"amx9-16", XXASM_PROCESSOR_AMX(0x209), 0x209, 0, 0, 0, NULL},
+    {"amx9-64", XXASM_PROCESSOR_AMX(0x809), 0x809, 0, 0, 0, NULL},
+    {"amx8", XXASM_PROCESSOR_AMX(0x408), 0x408, 0, 0, 0, "Pawn AMX P-code, file version 8 (Pawn 3.x, SA-MP), 32-bit cells"},
+    {"amx8-16", XXASM_PROCESSOR_AMX(0x208), 0x208, 0, 0, 0, NULL},
+    {"amx8-64", XXASM_PROCESSOR_AMX(0x808), 0x808, 0, 0, 0, NULL},
+    {"amx7", XXASM_PROCESSOR_AMX(0x407), 0x407, 0, 0, 0, "Pawn AMX P-code, file version 7, 32-bit cells"},
+    {"amx7-16", XXASM_PROCESSOR_AMX(0x207), 0x207, 0, 0, 0, NULL},
+    {"amx7-64", XXASM_PROCESSOR_AMX(0x807), 0x807, 0, 0, 0, NULL},
+#endif
     {NULL, 0, 0, 0, 0, 0, NULL}
 };
 
@@ -1198,15 +1963,27 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
     ctx->mode = named->mode;
     ctx->revision = named->revision;
     ctx->variant = named->variant;
-    ctx->big_endian = ((CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC) &&
+    ctx->big_endian = (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPARC && (endian < 0 ? named->big != 0 : endian != 0)) ||
+                      ((CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MIPS || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_PPC) &&
                        (endian < 0 ? named->big != 0 : endian != 0)) ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU ||
-                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X;
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_Z8000 ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_RX && (named->mode & 1u)) ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MCS51 ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M32R && !(named->mode & 1u)) ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_LANAI ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_HPPA ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_H8300 ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_S390X;
+    if (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SH) ctx->big_endian = endian < 0 ? named->big != 0 : endian != 0;
     ctx->ia64_previous_stop = true;
     xc_ia64_reset(ctx);
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->m68k_features_remove = 0;
+    ctx->s390x_machine = 0;
+    xc_riscv_reset(ctx);
     ctx->ppc_features_remove = 0;
     ctx->spu_features_remove = 0;
     ctx->m680x_dp = 0;
@@ -1281,9 +2058,20 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->revision = (uint32_t)revision;
         ctx->variant = (uint32_t)variant;
         if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS)
-            ctx->big_endian = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
-                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X;
+            ctx->big_endian = (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC && (ctx->processor & 0xFFFFu) != 8u && !(ctx->mode & 0x100u)) ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z8000 ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RX && (ctx->mode & 1u)) ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MCS51 ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32R && !(ctx->mode & 1u)) ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LANAI ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HPPA ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X;
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) ctx->big_endian = (ctx->mode & 0x100u) != 0;
         ctx->m68k_features_remove = 0;
+        ctx->s390x_machine = 0;
+        xc_riscv_reset(ctx);
         ctx->ppc_features_remove = 0;
         ctx->spu_features_remove = 0;
         ctx->m680x_dp = 0;
@@ -1382,6 +2170,14 @@ static int xc_gnu_directive(xc_context *ctx, const char *word, char *text, const
     char buffer[1200];
     size_t i;
     bool mips = CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS;
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RISCV && xc_equal(word, ".option")) return xc_riscv_option(ctx, text);
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X && xc_equal(word, ".machine")) return xc_s390x_machine(ctx, text);
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC) {
+        int sparc_size = xc_sparc_data_size(ctx, word);
+        if (xc_equal(word, ".register")) return xc_sparc_register_directive(ctx, text);
+        if (sparc_size < 0) return 0;
+        if (sparc_size) return xc_data(ctx, text, (unsigned)sparc_size, 0);
+    }
     for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); ++i)
         if (xc_equal(word, ignored[i])) return 1;
     if (!strncmp(word, ".cfi_", 5)) return 1;
@@ -1418,7 +2214,7 @@ static int xc_gnu_directive(xc_context *ctx, const char *word, char *text, const
         char copy[1024];
         int count;
         /* Bytes on x86 and M68K (GNU), a power of two on MIPS and Arm. */
-        bool exponent = xc_equal(word, ".p2align") || (xc_equal(word, ".align") && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_X86 &&
+        bool exponent = xc_equal(word, ".p2align") || (xc_equal(word, ".align") && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_X86 && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPARC &&
                                                        CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_M68K);
         snprintf(copy, sizeof(copy), "%s", text);
         count = xc_split(copy, parts, 2);
@@ -1551,10 +2347,17 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         else return xc_error(ctx, "encoding requires shortest or longest");
         return 1;
     }
+    if (xc_equal(word, "endian") && CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) {
+        if (xc_equal(text, "big") || xc_equal(text, "be")) ctx->big_endian = true;
+        else if (xc_equal(text, "little") || xc_equal(text, "le")) ctx->big_endian = false;
+        else return xc_error(ctx, "endian requires big or little");
+        return 1;
+    }
     if (xc_equal(word, "endian")) {
         if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS && CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_PPC &&
-            CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPU)
-            return xc_error(ctx, "endian applies to MIPS, PPC or SPU data");
+            CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPU &&
+            CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_SPARC)
+            return xc_error(ctx, "endian applies to MIPS, PPC, SPU or SPARC data");
         if (xc_equal(text, "big") || xc_equal(text, "be")) ctx->big_endian = true;
         else if (xc_equal(text, "little") || xc_equal(text, "le")) ctx->big_endian = false;
         else return xc_error(ctx, "endian requires big or little");
@@ -1573,6 +2376,7 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         if (saved != ctx->variant) ctx->mips_last_flags = 0;
         return xc_processor_valid(ctx);
     }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X && xc_equal(word, "dd")) return xc_s390x_statement(ctx, word, text);
     if (xc_equal(word, "db") || xc_equal(word, "dw") || xc_equal(word, "dd") || xc_equal(word, "dq") || xc_equal(word, "align")) ctx->mips_last_flags = 0;
     if (xc_equal(word, "db")) return xc_data(ctx, text, 1, 0);
     if (xc_equal(word, "dw")) return xc_data(ctx, text, 2, 0);
@@ -1585,6 +2389,314 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         int ok;
         if (program->origin != 0) return xc_error(ctx, "VB P-code requires origin zero");
         if (!xc_encode_vbpcode(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_VBAPCODE
+    if (XC_IS_VBA(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_vbapcode(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_AMX
+    if (XC_IS_AMX(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_amx(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_ANGELSCRIPT
+    if (XC_IS_ANGELSCRIPT(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_angelscript(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_BTCSCRIPT
+    if (XC_IS_BTCSCRIPT(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_btcscript(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_CBPF
+    if (XC_IS_CBPF(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_cbpf(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_CFF
+    if (XC_IS_CFF(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_cff(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_DART
+    if (XC_IS_DART(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_dart(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_ELC
+    if (XC_IS_ELC(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_elc(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_FAS
+    if (XC_IS_FAS(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_fas(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_GAMEMAKER
+    if (XC_IS_GAMEMAKER(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_gamemaker(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_GLULX
+    if (XC_IS_GLULX(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_glulx(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_HARBOUR
+    if (XC_IS_HARBOUR(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_harbour(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_HASHLINK
+    if (XC_IS_HASHLINK(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_hashlink(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_JAVACARD
+    if (XC_IS_JAVACARD(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_javacard(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_JSC
+    if (XC_IS_JSC(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_jsc(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_LINGO
+    if (XC_IS_LINGO(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_lingo(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_LLVMBC
+    if (XC_IS_LLVMBC(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_llvmbc(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_LUAU
+    if (XC_IS_LUAU(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_luau(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_MOVE
+    if (XC_IS_MOVE(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_move(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_NEKO
+    if (XC_IS_NEKO(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_neko(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_PICKLE
+    if (XC_IS_PICKLE(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_pickle(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_SBPF
+    if (XC_IS_SBPF(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_sbpf(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_SPIDERMONKEY
+    if (XC_IS_SPIDERMONKEY(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_spidermonkey(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_SPIRV
+    if (XC_IS_SPIRV(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_spirv(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_TCL
+    if (XC_IS_TCL(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_tcl(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_TRUETYPE
+    if (XC_IS_TRUETYPE(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_truetype(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_ZMACHINE
+    if (XC_IS_ZMACHINE(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_zmachine(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_XLM
+    if (XC_IS_XLM(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_xlm(ctx, word, text, &bytes, &size)) return 0;
         ok = xc_append(ctx, bytes, size);
         xx_mem_free(bytes);
         return ok;
@@ -1617,6 +2729,168 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
             return 1;
         }
         return xc_grow(ctx, padding);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RISCV) {
+        int count;
+        if (xc_equal(word, ".option")) return xc_riscv_option(ctx, text);
+        count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid RISC-V operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_riscv_processor_valid(ctx) || !xc_encode_riscv(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X) {
+        if (xc_equal(word, ".machine")) return xc_s390x_machine(ctx, text);
+        return xc_s390x_statement(ctx, word, text);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LOONGARCH) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid LoongArch operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_loongarch_processor_valid(ctx) || !xc_encode_loongarch(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ALPHA) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid Alpha operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_alpha_processor_valid(ctx) || !xc_encode_alpha(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_AMDGPU) {
+        if (!xc_amdgpu_processor_valid(ctx) || !xc_encode_amdgpu(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_AVR) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid AVR operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_avr_processor_valid(ctx) || !xc_encode_avr(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_CRIS) {
+        if (!xc_cris_processor_valid(ctx) || !xc_encode_cris(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_H8300) {
+        if (!xc_h8300_processor_valid(ctx) || !xc_encode_h8300(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HEXAGON) {
+        if (!xc_hexagon_processor_valid(ctx)) return 0;
+        return xc_hexagon_statement(ctx, word, text);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HPPA) {
+        if (!xc_hppa_processor_valid(ctx) || !xc_encode_hppa(ctx, word, text)) return 0;
+        return ctx->size ? xc_append(ctx, ctx->bytes, ctx->size) : 1;
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LANAI) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid Lanai operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_lanai_processor_valid(ctx) || !xc_encode_lanai(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32R) {
+        if (!xc_m32r_processor_valid(ctx) || !xc_encode_m32r(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MCS51) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid MCS-51 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_mcs51_processor_valid(ctx) || !xc_encode_mcs51(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MSP430) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid MSP430 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_msp430_processor_valid(ctx) || !xc_encode_msp430(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_NS32K) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid NS32000 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_ns32k_processor_valid(ctx) || !xc_encode_ns32k(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PDP11) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid PDP-11 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_pdp11_processor_valid(ctx)) return 0;
+        return xc_encode_pdp11(ctx, &instruction);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RL78) {
+        if (!xc_rl78_processor_valid(ctx) || !xc_encode_rl78(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RX) {
+        if (!xc_rx_processor_valid(ctx) || !xc_encode_rx(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) {
+        if (!xc_sh_processor_valid(ctx) || !xc_encode_sh(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid SPARC operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_sparc_processor_valid(ctx) || !xc_encode_sparc(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TRICORE) {
+        if (!xc_tricore_processor_valid(ctx) || !xc_encode_tricore(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_V850) {
+        if (!xc_v850_processor_valid(ctx) || !xc_encode_v850(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_VAX) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid VAX operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_vax_processor_valid(ctx)) return 0;
+        return xc_encode_vax(ctx, &instruction);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_VE) {
+        if (!xc_ve_processor_valid(ctx) || !xc_encode_ve(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XCORE) {
+        if (!xc_xcore_processor_valid(ctx) || !xc_encode_xcore(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XTENSA) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid Xtensa operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_xtensa_processor_valid(ctx) || !xc_encode_xtensa(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z8000) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid Z8000 operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_z8000_processor_valid(ctx) || !xc_encode_z8000(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
     }
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
         instruction.mnemonic = word;
@@ -1948,12 +3222,17 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->big_endian = (program->options.flags & XXASM_FLAG_BIG_ENDIAN) != 0;
     ctx->ppc_vle = (program->options.flags & XXASM_FLAG_PPC_VLE) != 0;
     ctx->ia64_previous_stop = true;
+#if XXASM_USE_LLVMBC
+    xc_llvmbc_reset(ctx);
+#endif
     xc_ia64_reset(ctx);
     ctx->mips_last_flags = 0;
     ctx->mips_family_add = ctx->mips_family_remove = 0;
     ctx->mips_noat = false;
     ctx->mips_reorder = false;
     ctx->m68k_features_remove = 0;
+    ctx->s390x_machine = 0;
+    xc_riscv_reset(ctx);
     ctx->ppc_features_remove = 0;
     ctx->spu_features_remove = 0;
     ctx->m680x_dp = 0;
@@ -1962,6 +3241,10 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     ctx->mos65xx_state = (program->options.flags & XXASM_FLAG_MOS65XX_STATE_MASK) >> 2;
     ctx->undocumented = ctx->default_undocumented;
     ctx->z80_intel_syntax = (program->options.flags & XXASM_FLAG_Z80_INTEL_SYNTAX) != 0;
+    xc_hexagon_reset(ctx);
+#if XXASM_USE_SPIRV
+    xc_spirv_reset(ctx);
+#endif
     if (!xc_processor_valid(ctx)) return 0;
     for (index = 0; index < program->count; ++index) {
         xc_line *line = &program->lines[index];
@@ -2002,6 +3285,10 @@ static int xc_pass(xc_context *ctx, xc_program *program)
         if (program->offset - begin != line->size) program->changed = true;
         line->size = program->offset - begin;
     }
+    if (ctx->hexagon_open && !xc_hexagon_finish(ctx)) return 0;
+#if XXASM_USE_LLVMBC
+    if (!xc_llvmbc_finish(ctx)) return 0;
+#endif
     return 1;
 }
 
@@ -2114,6 +3401,12 @@ int xxasm_assemble_with_diagnostics(const char *source, const xxasm_options *opt
 done:
     xc_ia64_reset(&ctx);
     xc_mips_release(&ctx);
+#if XXASM_USE_SPIRV
+    xc_spirv_release(&ctx);
+#endif
+#if XXASM_USE_LLVMBC
+    xc_llvmbc_release(&ctx);
+#endif
     xc_program_free(&program);
     return ok;
 }
@@ -2291,6 +3584,34 @@ const char *xxasm_processor_name(size_t index, const char **description)
 }
 
 int xxasm_has_vbpcode(void) { return XXASM_USE_VBPCODE; }
+int xxasm_has_vbapcode(void) { return XXASM_USE_VBAPCODE; }
+int xxasm_has_xlm(void) { return XXASM_USE_XLM; }
+int xxasm_has_zmachine(void) { return XXASM_USE_ZMACHINE; }
+int xxasm_has_truetype(void) { return XXASM_USE_TRUETYPE; }
+int xxasm_has_tcl(void) { return XXASM_USE_TCL; }
+int xxasm_has_spirv(void) { return XXASM_USE_SPIRV; }
+int xxasm_has_spidermonkey(void) { return XXASM_USE_SPIDERMONKEY; }
+int xxasm_has_sbpf(void) { return XXASM_USE_SBPF; }
+int xxasm_has_pickle(void) { return XXASM_USE_PICKLE; }
+int xxasm_has_neko(void) { return XXASM_USE_NEKO; }
+int xxasm_has_move(void) { return XXASM_USE_MOVE; }
+int xxasm_has_luau(void) { return XXASM_USE_LUAU; }
+int xxasm_has_llvmbc(void) { return XXASM_USE_LLVMBC; }
+int xxasm_has_lingo(void) { return XXASM_USE_LINGO; }
+int xxasm_has_jsc(void) { return XXASM_USE_JSC; }
+int xxasm_has_javacard(void) { return XXASM_USE_JAVACARD; }
+int xxasm_has_hashlink(void) { return XXASM_USE_HASHLINK; }
+int xxasm_has_harbour(void) { return XXASM_USE_HARBOUR; }
+int xxasm_has_glulx(void) { return XXASM_USE_GLULX; }
+int xxasm_has_gamemaker(void) { return XXASM_USE_GAMEMAKER; }
+int xxasm_has_fas(void) { return XXASM_USE_FAS; }
+int xxasm_has_elc(void) { return XXASM_USE_ELC; }
+int xxasm_has_dart(void) { return XXASM_USE_DART; }
+int xxasm_has_cff(void) { return XXASM_USE_CFF; }
+int xxasm_has_cbpf(void) { return XXASM_USE_CBPF; }
+int xxasm_has_btcscript(void) { return XXASM_USE_BTCSCRIPT; }
+int xxasm_has_angelscript(void) { return XXASM_USE_ANGELSCRIPT; }
+int xxasm_has_amx(void) { return XXASM_USE_AMX; }
 int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
 {
     xc_program *program = (xc_program *)ctx->user;
@@ -2312,3 +3633,30 @@ int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
 }
 
 int xxasm_has_ia64(void) { return XXASM_ENABLE_IA64; }
+int xxasm_has_z8000(void) { return XXASM_ENABLE_Z8000; }
+int xxasm_has_xtensa(void) { return XXASM_ENABLE_XTENSA; }
+int xxasm_has_xcore(void) { return XXASM_ENABLE_XCORE; }
+int xxasm_has_ve(void) { return XXASM_ENABLE_VE; }
+int xxasm_has_vax(void) { return XXASM_ENABLE_VAX; }
+int xxasm_has_v850(void) { return XXASM_ENABLE_V850; }
+int xxasm_has_tricore(void) { return XXASM_ENABLE_TRICORE; }
+int xxasm_has_sparc(void) { return XXASM_ENABLE_SPARC; }
+int xxasm_has_sh(void) { return XXASM_ENABLE_SH; }
+int xxasm_has_rx(void) { return XXASM_ENABLE_RX; }
+int xxasm_has_rl78(void) { return XXASM_ENABLE_RL78; }
+int xxasm_has_pdp11(void) { return XXASM_ENABLE_PDP11; }
+int xxasm_has_ns32k(void) { return XXASM_ENABLE_NS32K; }
+int xxasm_has_msp430(void) { return XXASM_ENABLE_MSP430; }
+int xxasm_has_mcs51(void) { return XXASM_ENABLE_MCS51; }
+int xxasm_has_m32r(void) { return XXASM_ENABLE_M32R; }
+int xxasm_has_lanai(void) { return XXASM_ENABLE_LANAI; }
+int xxasm_has_hppa(void) { return XXASM_ENABLE_HPPA; }
+int xxasm_has_hexagon(void) { return XXASM_ENABLE_HEXAGON; }
+int xxasm_has_h8300(void) { return XXASM_ENABLE_H8300; }
+int xxasm_has_cris(void) { return XXASM_ENABLE_CRIS; }
+int xxasm_has_avr(void) { return XXASM_ENABLE_AVR; }
+int xxasm_has_amdgpu(void) { return XXASM_ENABLE_AMDGPU; }
+int xxasm_has_alpha(void) { return XXASM_ENABLE_ALPHA; }
+int xxasm_has_loongarch(void) { return XXASM_ENABLE_LOONGARCH; }
+int xxasm_has_s390x(void) { return XXASM_ENABLE_S390X; }
+int xxasm_has_riscv(void) { return XXASM_ENABLE_RISCV; }

@@ -18,6 +18,7 @@ typedef struct xc_line {
 typedef struct xc_context xc_context;
 typedef int (*xc_expression_fn)(xc_context *, const char *, uint64_t *);
 struct xc_context {
+    void *spirv_state; /* SPIR-V ids and types (xxasm_spirv.c) */
     cdisasm_cpu_id processor;
     uint32_t mode;
     uint64_t pc;
@@ -68,6 +69,15 @@ struct xc_context {
     uint32_t mos65xx_state;       /* Architecture-local NATIVE/M16/X16 bits0/1/2. */
     uint32_t spu_features_remove;  /* SPU dpcompare/mfc source restrictions. */
     uint32_t m68k_features_remove; /* `fpu off` / `pmmu off` (M68K). */
+    void *llvmbc_state;            /* LLVM bitstream assembler state (xxasm_llvmbc.c). */
+    bool hexagon_open;                 /* Hexagon: inside `{ ... }` */
+    size_t hexagon_length, hexagon_count; /* Hexagon: buffered packet text, instruction count */
+    size_t hexagon_lines[16];          /* Hexagon: source line of each buffered instruction */
+    char hexagon_packet[2048];         /* Hexagon: instructions of the open packet, one per line */
+    uint8_t s390x_machine;             /* s390x `.machine`: CPU level + 1, 0 = the processor's. */
+    uint64_t riscv_features_add[2];    /* RISC-V `.option arch` extension changes. */
+    uint64_t riscv_features_remove[2];
+    bool riscv_rvc;                   /* RISC-V: emit compressed forms (Zca). */
 };
 
 typedef struct xc_instruction {
@@ -91,6 +101,92 @@ typedef struct xc_instruction {
 
 #define XC_IS_VB(ctx) ((ctx)->processor == XXASM_PROCESSOR_VB5PCODE || (ctx)->processor == XXASM_PROCESSOR_VB6PCODE)
 int xc_encode_vbpcode(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+#define XC_IS_VBA(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80001000))
+int xc_encode_vbapcode(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_vbapcode_processor_valid(xc_context *ctx);
+#define XC_IS_XLM(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80002000))
+int xc_encode_xlm(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_xlm_processor_valid(xc_context *ctx);
+#define XC_IS_ZMACHINE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001A000))
+int xc_encode_zmachine(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_zmachine_processor_valid(xc_context *ctx);
+#define XC_IS_TRUETYPE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80010000))
+int xc_encode_truetype(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_truetype_processor_valid(xc_context *ctx);
+#define XC_IS_TCL(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80009000))
+int xc_encode_tcl(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_tcl_processor_valid(xc_context *ctx);
+#define XC_IS_SPIRV(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80012000))
+int xc_encode_spirv(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_spirv_processor_valid(xc_context *ctx);
+void xc_spirv_reset(xc_context *ctx);
+void xc_spirv_release(xc_context *ctx);
+#define XC_IS_SPIDERMONKEY(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000C000))
+int xc_encode_spidermonkey(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_spidermonkey_processor_valid(xc_context *ctx);
+#define XC_IS_SBPF(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80019000))
+int xc_encode_sbpf(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_sbpf_processor_valid(xc_context *ctx);
+#define XC_IS_PICKLE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000F000))
+int xc_encode_pickle(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_pickle_processor_valid(xc_context *ctx);
+#define XC_IS_NEKO(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80008000))
+int xc_encode_neko(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_neko_processor_valid(xc_context *ctx);
+#define XC_IS_MOVE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80018000))
+int xc_encode_move(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_move_processor_valid(xc_context *ctx);
+#define XC_IS_LUAU(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80003000))
+int xc_encode_luau(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_luau_processor_valid(xc_context *ctx);
+#define XC_IS_LLVMBC(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80013000))
+int xc_encode_llvmbc(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_llvmbc_processor_valid(xc_context *ctx);
+#define XC_IS_LINGO(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80015000))
+int xc_encode_lingo(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_lingo_processor_valid(xc_context *ctx);
+#define XC_IS_JSC(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000D000))
+int xc_encode_jsc(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_jsc_processor_valid(xc_context *ctx);
+#define XC_IS_JAVACARD(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80005000))
+int xc_encode_javacard(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_javacard_processor_valid(xc_context *ctx);
+#define XC_IS_HASHLINK(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80007000))
+int xc_encode_hashlink(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_hashlink_processor_valid(xc_context *ctx);
+#define XC_IS_HARBOUR(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80004000))
+int xc_encode_harbour(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_harbour_processor_valid(xc_context *ctx);
+#define XC_IS_GLULX(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001B000))
+int xc_encode_glulx(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_glulx_processor_valid(xc_context *ctx);
+#define XC_IS_GAMEMAKER(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001C000))
+int xc_encode_gamemaker(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_gamemaker_processor_valid(xc_context *ctx);
+#define XC_IS_FAS(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80014000))
+int xc_encode_fas(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_fas_processor_valid(xc_context *ctx);
+#define XC_IS_ELC(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000B000))
+int xc_encode_elc(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_elc_processor_valid(xc_context *ctx);
+#define XC_IS_DART(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000E000))
+int xc_encode_dart(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_dart_processor_valid(xc_context *ctx);
+#define XC_IS_CFF(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80011000))
+int xc_encode_cff(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_cff_processor_valid(xc_context *ctx);
+#define XC_IS_CBPF(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80016000))
+int xc_encode_cbpf(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_cbpf_processor_valid(xc_context *ctx);
+#define XC_IS_BTCSCRIPT(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80017000))
+int xc_encode_btcscript(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_btcscript_processor_valid(xc_context *ctx);
+#define XC_IS_ANGELSCRIPT(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8000A000))
+int xc_encode_angelscript(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_angelscript_processor_valid(xc_context *ctx);
+#define XC_IS_AMX(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80006000))
+int xc_encode_amx(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_amx_processor_valid(xc_context *ctx);
 int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value);
 int xc_ia64_processor_valid(xc_context *ctx);
 int xc_ia64_is_code(const char *text);
@@ -134,6 +230,68 @@ int xc_m680x_directive(xc_context *ctx, const char *word, const char *text);
 int xc_encode_z80(xc_context *ctx, const xc_instruction *instruction);
 int xc_z80_processor_valid(xc_context *ctx);
 int xc_z80_directive(xc_context *ctx, const char *word, const char *text);
+int xc_encode_z8000(xc_context *ctx, const xc_instruction *instruction);
+int xc_z8000_processor_valid(xc_context *ctx);
+int xc_encode_xtensa(xc_context *ctx, const xc_instruction *instruction);
+int xc_xtensa_processor_valid(xc_context *ctx);
+int xc_encode_xcore(xc_context *ctx, const char *mnemonic, const char *operands);
+int xc_xcore_processor_valid(xc_context *ctx);
+int xc_encode_ve(xc_context *ctx, const char *mnemonic, const char *operands);
+int xc_ve_processor_valid(xc_context *ctx);
+int xc_encode_vax(xc_context *ctx, const xc_instruction *instruction);
+int xc_vax_processor_valid(xc_context *ctx);
+int xc_encode_v850(xc_context *ctx, const char *word, const char *text);
+int xc_v850_processor_valid(xc_context *ctx);
+int xc_encode_tricore(xc_context *ctx, const char *mnemonic, const char *text);
+int xc_tricore_processor_valid(xc_context *ctx);
+int xc_encode_sparc(xc_context *ctx, const xc_instruction *instruction);
+int xc_sparc_processor_valid(xc_context *ctx);
+int xc_sparc_register_directive(xc_context *ctx, const char *text);
+int xc_sparc_data_size(xc_context *ctx, const char *word);
+int xc_encode_sh(xc_context *ctx, const char *word, const char *text);
+int xc_sh_processor_valid(xc_context *ctx);
+int xc_encode_rx(xc_context *ctx, const char *word, const char *text);
+int xc_rx_processor_valid(xc_context *ctx);
+int xc_encode_rl78(xc_context *ctx, const char *word, const char *text);
+int xc_rl78_processor_valid(xc_context *ctx);
+int xc_encode_pdp11(xc_context *ctx, const xc_instruction *instruction);
+int xc_pdp11_processor_valid(xc_context *ctx);
+int xc_encode_ns32k(xc_context *ctx, const xc_instruction *instruction);
+int xc_ns32k_processor_valid(xc_context *ctx);
+int xc_encode_msp430(xc_context *ctx, const xc_instruction *instruction);
+int xc_msp430_processor_valid(xc_context *ctx);
+int xc_encode_mcs51(xc_context *ctx, const xc_instruction *instruction);
+int xc_mcs51_processor_valid(xc_context *ctx);
+int xc_encode_m32r(xc_context *ctx, const char *word, const char *text);
+int xc_m32r_processor_valid(xc_context *ctx);
+int xc_encode_lanai(xc_context *ctx, const xc_instruction *instruction);
+int xc_lanai_processor_valid(xc_context *ctx);
+int xc_encode_hppa(xc_context *ctx, const char *word, const char *text);
+int xc_hppa_processor_valid(xc_context *ctx);
+int xc_hexagon_statement(xc_context *ctx, const char *word, const char *rest);
+int xc_hexagon_processor_valid(xc_context *ctx);
+int xc_hexagon_finish(xc_context *ctx);
+void xc_hexagon_reset(xc_context *ctx);
+int xc_encode_h8300(xc_context *ctx, const char *word, const char *text);
+int xc_h8300_processor_valid(xc_context *ctx);
+int xc_encode_cris(xc_context *ctx, const char *word, const char *text);
+int xc_cris_processor_valid(xc_context *ctx);
+int xc_encode_avr(xc_context *ctx, const xc_instruction *instruction);
+int xc_avr_processor_valid(xc_context *ctx);
+int xc_encode_amdgpu(xc_context *ctx, const char *mnemonic, const char *operands);
+int xc_amdgpu_processor_valid(xc_context *ctx);
+int xc_encode_alpha(xc_context *ctx, const xc_instruction *instruction);
+int xc_alpha_processor_valid(xc_context *ctx);
+int xc_encode_loongarch(xc_context *ctx, const xc_instruction *instruction);
+int xc_loongarch_processor_valid(xc_context *ctx);
+int xc_encode_s390x(xc_context *ctx, const xc_instruction *instruction);
+int xc_s390x_processor_valid(xc_context *ctx);
+int xc_s390x_machine(xc_context *ctx, char *text);
+int xc_s390x_statement(xc_context *ctx, char *word, char *text);
+int xc_encode_riscv(xc_context *ctx, const xc_instruction *instruction);
+int xc_riscv_processor_valid(xc_context *ctx);
+int xc_riscv_option(xc_context *ctx, char *text);
+void xc_riscv_reset(xc_context *ctx);
 int xc_encode_mos65xx(xc_context *ctx, const xc_instruction *instruction);
 int xc_mos65xx_processor_valid(xc_context *ctx);
 int xc_mos65xx_directive(xc_context *ctx, const char *word, const char *text);
@@ -143,4 +301,7 @@ int xc_spu_option(xc_context *ctx, const char *option, const char *value);
 int xc_encode_m68k(xc_context *ctx, const xc_instruction *instruction);
 int xc_m68k_processor_valid(xc_context *ctx);
 int xc_m68k_option(xc_context *ctx, const char *option, bool enable);
+void xc_llvmbc_reset(xc_context *ctx);
+int xc_llvmbc_finish(xc_context *ctx);
+void xc_llvmbc_release(xc_context *ctx);
 #endif

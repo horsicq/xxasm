@@ -34,13 +34,21 @@ foreach(_xxasm_xxfc_module io memory global rt sort)
 endforeach()
 list(APPEND _xxasm_xxfc_sources
     "src/strings/platforms/xx_string_${_xxasm_xxfc_platform}.c")
+# The VBA p-code listing (xxbyte) decodes project strings in their code page.
+option(XXASM_USE_VBAPCODE "Use an available compatible xxbyte VBA p-code decoder" ON)
+if(XXASM_USE_VBAPCODE AND EXISTS "${XXASM_XXFCLIB_SOURCE_DIR}/cmake/xxfclib_codepages.cmake")
+    include("${XXASM_XXFCLIB_SOURCE_DIR}/cmake/xxfclib_codepages.cmake")
+    set(_xxasm_xxfc_codepage_sources ${XXFC_CODEPAGE_SOURCES})
+else()
+    set(_xxasm_xxfc_codepage_sources "")
+endif()
 list(TRANSFORM _xxasm_xxfc_sources PREPEND "${XXASM_XXFCLIB_SOURCE_DIR}/")
 foreach(_xxasm_xxfc_source IN LISTS _xxasm_xxfc_sources)
     if(NOT EXISTS "${_xxasm_xxfc_source}")
         message(FATAL_ERROR "Required xxfclib runtime source missing: ${_xxasm_xxfc_source}")
     endif()
 endforeach()
-add_library(xxasm_xxfclib_runtime STATIC ${_xxasm_xxfc_sources})
+add_library(xxasm_xxfclib_runtime STATIC ${_xxasm_xxfc_sources} ${_xxasm_xxfc_codepage_sources})
 add_library(xxfclib::xxfclib ALIAS xxasm_xxfclib_runtime)
 set_target_properties(xxasm_xxfclib_runtime PROPERTIES
     EXPORT_NAME xxfclib_runtime

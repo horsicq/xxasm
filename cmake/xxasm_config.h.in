@@ -74,6 +74,168 @@
 #ifndef XXASM_ENABLE_IA64
 # define XXASM_ENABLE_IA64 @XXASM_CONFIG_ENABLE_IA64@
 #endif
+#if defined(XXASM_ENABLE_Z8000) && XXASM_ENABLE_Z8000 != @XXASM_CONFIG_ENABLE_Z8000@
+# error "XXASM_ENABLE_Z8000 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_Z8000
+# define XXASM_ENABLE_Z8000 @XXASM_CONFIG_ENABLE_Z8000@
+#endif
+#if defined(XXASM_ENABLE_XTENSA) && XXASM_ENABLE_XTENSA != @XXASM_CONFIG_ENABLE_XTENSA@
+# error "XXASM_ENABLE_XTENSA does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_XTENSA
+# define XXASM_ENABLE_XTENSA @XXASM_CONFIG_ENABLE_XTENSA@
+#endif
+#if defined(XXASM_ENABLE_XCORE) && XXASM_ENABLE_XCORE != @XXASM_CONFIG_ENABLE_XCORE@
+# error "XXASM_ENABLE_XCORE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_XCORE
+# define XXASM_ENABLE_XCORE @XXASM_CONFIG_ENABLE_XCORE@
+#endif
+#if defined(XXASM_ENABLE_VE) && XXASM_ENABLE_VE != @XXASM_CONFIG_ENABLE_VE@
+# error "XXASM_ENABLE_VE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_VE
+# define XXASM_ENABLE_VE @XXASM_CONFIG_ENABLE_VE@
+#endif
+#if defined(XXASM_ENABLE_VAX) && XXASM_ENABLE_VAX != @XXASM_CONFIG_ENABLE_VAX@
+# error "XXASM_ENABLE_VAX does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_VAX
+# define XXASM_ENABLE_VAX @XXASM_CONFIG_ENABLE_VAX@
+#endif
+#if defined(XXASM_ENABLE_V850) && XXASM_ENABLE_V850 != @XXASM_CONFIG_ENABLE_V850@
+# error "XXASM_ENABLE_V850 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_V850
+# define XXASM_ENABLE_V850 @XXASM_CONFIG_ENABLE_V850@
+#endif
+#if defined(XXASM_ENABLE_TRICORE) && XXASM_ENABLE_TRICORE != @XXASM_CONFIG_ENABLE_TRICORE@
+# error "XXASM_ENABLE_TRICORE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_TRICORE
+# define XXASM_ENABLE_TRICORE @XXASM_CONFIG_ENABLE_TRICORE@
+#endif
+#if defined(XXASM_ENABLE_SPARC) && XXASM_ENABLE_SPARC != @XXASM_CONFIG_ENABLE_SPARC@
+# error "XXASM_ENABLE_SPARC does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_SPARC
+# define XXASM_ENABLE_SPARC @XXASM_CONFIG_ENABLE_SPARC@
+#endif
+#if defined(XXASM_ENABLE_SH) && XXASM_ENABLE_SH != @XXASM_CONFIG_ENABLE_SH@
+# error "XXASM_ENABLE_SH does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_SH
+# define XXASM_ENABLE_SH @XXASM_CONFIG_ENABLE_SH@
+#endif
+#if defined(XXASM_ENABLE_RX) && XXASM_ENABLE_RX != @XXASM_CONFIG_ENABLE_RX@
+# error "XXASM_ENABLE_RX does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_RX
+# define XXASM_ENABLE_RX @XXASM_CONFIG_ENABLE_RX@
+#endif
+#if defined(XXASM_ENABLE_RL78) && XXASM_ENABLE_RL78 != @XXASM_CONFIG_ENABLE_RL78@
+# error "XXASM_ENABLE_RL78 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_RL78
+# define XXASM_ENABLE_RL78 @XXASM_CONFIG_ENABLE_RL78@
+#endif
+#if defined(XXASM_ENABLE_PDP11) && XXASM_ENABLE_PDP11 != @XXASM_CONFIG_ENABLE_PDP11@
+# error "XXASM_ENABLE_PDP11 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_PDP11
+# define XXASM_ENABLE_PDP11 @XXASM_CONFIG_ENABLE_PDP11@
+#endif
+#if defined(XXASM_ENABLE_NS32K) && XXASM_ENABLE_NS32K != @XXASM_CONFIG_ENABLE_NS32K@
+# error "XXASM_ENABLE_NS32K does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_NS32K
+# define XXASM_ENABLE_NS32K @XXASM_CONFIG_ENABLE_NS32K@
+#endif
+#if defined(XXASM_ENABLE_MSP430) && XXASM_ENABLE_MSP430 != @XXASM_CONFIG_ENABLE_MSP430@
+# error "XXASM_ENABLE_MSP430 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_MSP430
+# define XXASM_ENABLE_MSP430 @XXASM_CONFIG_ENABLE_MSP430@
+#endif
+#if defined(XXASM_ENABLE_MCS51) && XXASM_ENABLE_MCS51 != @XXASM_CONFIG_ENABLE_MCS51@
+# error "XXASM_ENABLE_MCS51 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_MCS51
+# define XXASM_ENABLE_MCS51 @XXASM_CONFIG_ENABLE_MCS51@
+#endif
+#if defined(XXASM_ENABLE_M32R) && XXASM_ENABLE_M32R != @XXASM_CONFIG_ENABLE_M32R@
+# error "XXASM_ENABLE_M32R does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_M32R
+# define XXASM_ENABLE_M32R @XXASM_CONFIG_ENABLE_M32R@
+#endif
+#if defined(XXASM_ENABLE_LANAI) && XXASM_ENABLE_LANAI != @XXASM_CONFIG_ENABLE_LANAI@
+# error "XXASM_ENABLE_LANAI does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_LANAI
+# define XXASM_ENABLE_LANAI @XXASM_CONFIG_ENABLE_LANAI@
+#endif
+#if defined(XXASM_ENABLE_HPPA) && XXASM_ENABLE_HPPA != @XXASM_CONFIG_ENABLE_HPPA@
+# error "XXASM_ENABLE_HPPA does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_HPPA
+# define XXASM_ENABLE_HPPA @XXASM_CONFIG_ENABLE_HPPA@
+#endif
+#if defined(XXASM_ENABLE_HEXAGON) && XXASM_ENABLE_HEXAGON != @XXASM_CONFIG_ENABLE_HEXAGON@
+# error "XXASM_ENABLE_HEXAGON does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_HEXAGON
+# define XXASM_ENABLE_HEXAGON @XXASM_CONFIG_ENABLE_HEXAGON@
+#endif
+#if defined(XXASM_ENABLE_H8300) && XXASM_ENABLE_H8300 != @XXASM_CONFIG_ENABLE_H8300@
+# error "XXASM_ENABLE_H8300 does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_H8300
+# define XXASM_ENABLE_H8300 @XXASM_CONFIG_ENABLE_H8300@
+#endif
+#if defined(XXASM_ENABLE_CRIS) && XXASM_ENABLE_CRIS != @XXASM_CONFIG_ENABLE_CRIS@
+# error "XXASM_ENABLE_CRIS does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_CRIS
+# define XXASM_ENABLE_CRIS @XXASM_CONFIG_ENABLE_CRIS@
+#endif
+#if defined(XXASM_ENABLE_AVR) && XXASM_ENABLE_AVR != @XXASM_CONFIG_ENABLE_AVR@
+# error "XXASM_ENABLE_AVR does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_AVR
+# define XXASM_ENABLE_AVR @XXASM_CONFIG_ENABLE_AVR@
+#endif
+#if defined(XXASM_ENABLE_AMDGPU) && XXASM_ENABLE_AMDGPU != @XXASM_CONFIG_ENABLE_AMDGPU@
+# error "XXASM_ENABLE_AMDGPU does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_AMDGPU
+# define XXASM_ENABLE_AMDGPU @XXASM_CONFIG_ENABLE_AMDGPU@
+#endif
+#if defined(XXASM_ENABLE_ALPHA) && XXASM_ENABLE_ALPHA != @XXASM_CONFIG_ENABLE_ALPHA@
+# error "XXASM_ENABLE_ALPHA does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_ALPHA
+# define XXASM_ENABLE_ALPHA @XXASM_CONFIG_ENABLE_ALPHA@
+#endif
+#if defined(XXASM_ENABLE_LOONGARCH) && XXASM_ENABLE_LOONGARCH != @XXASM_CONFIG_ENABLE_LOONGARCH@
+# error "XXASM_ENABLE_LOONGARCH does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_LOONGARCH
+# define XXASM_ENABLE_LOONGARCH @XXASM_CONFIG_ENABLE_LOONGARCH@
+#endif
+#if defined(XXASM_ENABLE_S390X) && XXASM_ENABLE_S390X != @XXASM_CONFIG_ENABLE_S390X@
+# error "XXASM_ENABLE_S390X does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_S390X
+# define XXASM_ENABLE_S390X @XXASM_CONFIG_ENABLE_S390X@
+#endif
+#if defined(XXASM_ENABLE_RISCV) && XXASM_ENABLE_RISCV != @XXASM_CONFIG_ENABLE_RISCV@
+# error "XXASM_ENABLE_RISCV does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_RISCV
+# define XXASM_ENABLE_RISCV @XXASM_CONFIG_ENABLE_RISCV@
+#endif
 
 /* Library version (CMake project version); xxasm_version_string() returns it. */
 #define XXASM_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
@@ -86,6 +248,174 @@
 #endif
 #ifndef XXASM_USE_VBPCODE
 # define XXASM_USE_VBPCODE @XXASM_CONFIG_USE_VBPCODE@
+#endif
+#if defined(XXASM_USE_VBAPCODE) && XXASM_USE_VBAPCODE != @XXASM_CONFIG_USE_VBAPCODE@
+# error "XXASM_USE_VBAPCODE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_VBAPCODE
+# define XXASM_USE_VBAPCODE @XXASM_CONFIG_USE_VBAPCODE@
+#endif
+#if defined(XXASM_USE_XLM) && XXASM_USE_XLM != @XXASM_CONFIG_USE_XLM@
+# error "XXASM_USE_XLM does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_XLM
+# define XXASM_USE_XLM @XXASM_CONFIG_USE_XLM@
+#endif
+#if defined(XXASM_USE_ZMACHINE) && XXASM_USE_ZMACHINE != @XXASM_CONFIG_USE_ZMACHINE@
+# error "XXASM_USE_ZMACHINE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_ZMACHINE
+# define XXASM_USE_ZMACHINE @XXASM_CONFIG_USE_ZMACHINE@
+#endif
+#if defined(XXASM_USE_TRUETYPE) && XXASM_USE_TRUETYPE != @XXASM_CONFIG_USE_TRUETYPE@
+# error "XXASM_USE_TRUETYPE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_TRUETYPE
+# define XXASM_USE_TRUETYPE @XXASM_CONFIG_USE_TRUETYPE@
+#endif
+#if defined(XXASM_USE_TCL) && XXASM_USE_TCL != @XXASM_CONFIG_USE_TCL@
+# error "XXASM_USE_TCL does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_TCL
+# define XXASM_USE_TCL @XXASM_CONFIG_USE_TCL@
+#endif
+#if defined(XXASM_USE_SPIRV) && XXASM_USE_SPIRV != @XXASM_CONFIG_USE_SPIRV@
+# error "XXASM_USE_SPIRV does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_SPIRV
+# define XXASM_USE_SPIRV @XXASM_CONFIG_USE_SPIRV@
+#endif
+#if defined(XXASM_USE_SPIDERMONKEY) && XXASM_USE_SPIDERMONKEY != @XXASM_CONFIG_USE_SPIDERMONKEY@
+# error "XXASM_USE_SPIDERMONKEY does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_SPIDERMONKEY
+# define XXASM_USE_SPIDERMONKEY @XXASM_CONFIG_USE_SPIDERMONKEY@
+#endif
+#if defined(XXASM_USE_SBPF) && XXASM_USE_SBPF != @XXASM_CONFIG_USE_SBPF@
+# error "XXASM_USE_SBPF does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_SBPF
+# define XXASM_USE_SBPF @XXASM_CONFIG_USE_SBPF@
+#endif
+#if defined(XXASM_USE_PICKLE) && XXASM_USE_PICKLE != @XXASM_CONFIG_USE_PICKLE@
+# error "XXASM_USE_PICKLE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_PICKLE
+# define XXASM_USE_PICKLE @XXASM_CONFIG_USE_PICKLE@
+#endif
+#if defined(XXASM_USE_NEKO) && XXASM_USE_NEKO != @XXASM_CONFIG_USE_NEKO@
+# error "XXASM_USE_NEKO does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_NEKO
+# define XXASM_USE_NEKO @XXASM_CONFIG_USE_NEKO@
+#endif
+#if defined(XXASM_USE_MOVE) && XXASM_USE_MOVE != @XXASM_CONFIG_USE_MOVE@
+# error "XXASM_USE_MOVE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_MOVE
+# define XXASM_USE_MOVE @XXASM_CONFIG_USE_MOVE@
+#endif
+#if defined(XXASM_USE_LUAU) && XXASM_USE_LUAU != @XXASM_CONFIG_USE_LUAU@
+# error "XXASM_USE_LUAU does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_LUAU
+# define XXASM_USE_LUAU @XXASM_CONFIG_USE_LUAU@
+#endif
+#if defined(XXASM_USE_LLVMBC) && XXASM_USE_LLVMBC != @XXASM_CONFIG_USE_LLVMBC@
+# error "XXASM_USE_LLVMBC does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_LLVMBC
+# define XXASM_USE_LLVMBC @XXASM_CONFIG_USE_LLVMBC@
+#endif
+#if defined(XXASM_USE_LINGO) && XXASM_USE_LINGO != @XXASM_CONFIG_USE_LINGO@
+# error "XXASM_USE_LINGO does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_LINGO
+# define XXASM_USE_LINGO @XXASM_CONFIG_USE_LINGO@
+#endif
+#if defined(XXASM_USE_JSC) && XXASM_USE_JSC != @XXASM_CONFIG_USE_JSC@
+# error "XXASM_USE_JSC does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_JSC
+# define XXASM_USE_JSC @XXASM_CONFIG_USE_JSC@
+#endif
+#if defined(XXASM_USE_JAVACARD) && XXASM_USE_JAVACARD != @XXASM_CONFIG_USE_JAVACARD@
+# error "XXASM_USE_JAVACARD does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_JAVACARD
+# define XXASM_USE_JAVACARD @XXASM_CONFIG_USE_JAVACARD@
+#endif
+#if defined(XXASM_USE_HASHLINK) && XXASM_USE_HASHLINK != @XXASM_CONFIG_USE_HASHLINK@
+# error "XXASM_USE_HASHLINK does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_HASHLINK
+# define XXASM_USE_HASHLINK @XXASM_CONFIG_USE_HASHLINK@
+#endif
+#if defined(XXASM_USE_HARBOUR) && XXASM_USE_HARBOUR != @XXASM_CONFIG_USE_HARBOUR@
+# error "XXASM_USE_HARBOUR does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_HARBOUR
+# define XXASM_USE_HARBOUR @XXASM_CONFIG_USE_HARBOUR@
+#endif
+#if defined(XXASM_USE_GLULX) && XXASM_USE_GLULX != @XXASM_CONFIG_USE_GLULX@
+# error "XXASM_USE_GLULX does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_GLULX
+# define XXASM_USE_GLULX @XXASM_CONFIG_USE_GLULX@
+#endif
+#if defined(XXASM_USE_GAMEMAKER) && XXASM_USE_GAMEMAKER != @XXASM_CONFIG_USE_GAMEMAKER@
+# error "XXASM_USE_GAMEMAKER does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_GAMEMAKER
+# define XXASM_USE_GAMEMAKER @XXASM_CONFIG_USE_GAMEMAKER@
+#endif
+#if defined(XXASM_USE_FAS) && XXASM_USE_FAS != @XXASM_CONFIG_USE_FAS@
+# error "XXASM_USE_FAS does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_FAS
+# define XXASM_USE_FAS @XXASM_CONFIG_USE_FAS@
+#endif
+#if defined(XXASM_USE_ELC) && XXASM_USE_ELC != @XXASM_CONFIG_USE_ELC@
+# error "XXASM_USE_ELC does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_ELC
+# define XXASM_USE_ELC @XXASM_CONFIG_USE_ELC@
+#endif
+#if defined(XXASM_USE_DART) && XXASM_USE_DART != @XXASM_CONFIG_USE_DART@
+# error "XXASM_USE_DART does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_DART
+# define XXASM_USE_DART @XXASM_CONFIG_USE_DART@
+#endif
+#if defined(XXASM_USE_CFF) && XXASM_USE_CFF != @XXASM_CONFIG_USE_CFF@
+# error "XXASM_USE_CFF does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_CFF
+# define XXASM_USE_CFF @XXASM_CONFIG_USE_CFF@
+#endif
+#if defined(XXASM_USE_CBPF) && XXASM_USE_CBPF != @XXASM_CONFIG_USE_CBPF@
+# error "XXASM_USE_CBPF does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_CBPF
+# define XXASM_USE_CBPF @XXASM_CONFIG_USE_CBPF@
+#endif
+#if defined(XXASM_USE_BTCSCRIPT) && XXASM_USE_BTCSCRIPT != @XXASM_CONFIG_USE_BTCSCRIPT@
+# error "XXASM_USE_BTCSCRIPT does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_BTCSCRIPT
+# define XXASM_USE_BTCSCRIPT @XXASM_CONFIG_USE_BTCSCRIPT@
+#endif
+#if defined(XXASM_USE_ANGELSCRIPT) && XXASM_USE_ANGELSCRIPT != @XXASM_CONFIG_USE_ANGELSCRIPT@
+# error "XXASM_USE_ANGELSCRIPT does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_ANGELSCRIPT
+# define XXASM_USE_ANGELSCRIPT @XXASM_CONFIG_USE_ANGELSCRIPT@
+#endif
+#if defined(XXASM_USE_AMX) && XXASM_USE_AMX != @XXASM_CONFIG_USE_AMX@
+# error "XXASM_USE_AMX does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_AMX
+# define XXASM_USE_AMX @XXASM_CONFIG_USE_AMX@
 #endif
 
 #endif
