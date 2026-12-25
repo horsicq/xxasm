@@ -1877,6 +1877,15 @@ int xc_ia64_patch_stop(xc_context *ctx)
     return 1;
 }
 
+int xc_symbol_declared(xc_context *ctx, const char *name)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    size_t index;
+    for (index = 0; index < program->symbol_count; ++index)
+        if (!strcmp(program->symbols[index].name, name)) return 1;
+    return 0;
+}
+
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value)
 {
     xc_program *program = (xc_program *)ctx->user;
@@ -1906,6 +1915,21 @@ void xc_ia64_bind_prefix(xc_context *ctx, xc_line *first, uint64_t start)
         --line;
     }
     first->ia64_prefix = prefix;
+}
+
+/* Does a label name the code that starts at first? The same lines and test
+ * as xc_ia64_bind_prefix; call it before any prefix padding is emitted. */
+int xc_ia64_entry_label(xc_context *ctx, xc_line *first, uint64_t start)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    xc_line *line = first;
+    for (;;) {
+        if (!line->equ && line->symbol != SIZE_MAX &&
+            program->symbols[line->symbol].value == start + line->ia64_prefix) return 1;
+        if (line == program->lines || line[-1].size) break;
+        --line;
+    }
+    return 0;
 }
 
 static int xc_pass(xc_context *ctx, xc_program *program)

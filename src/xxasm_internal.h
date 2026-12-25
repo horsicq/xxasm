@@ -42,6 +42,7 @@ struct xc_context {
     xxasm_diagnostic_callback diagnostic;
     void *diagnostic_user;
     bool ia64_layout_probe;
+    bool ia64_entry_join; /* The bundle being laid out starts at a label. */
     bool ia64_frame_known;
     bool ia64_frame_pending;
     uint8_t ia64_inputs, ia64_locals, ia64_outputs, ia64_rotating;
@@ -98,8 +99,11 @@ int xc_ia64_directive(xc_context *ctx, const char *name, char *text);
 int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used);
 int xc_ia64_patch_stop(xc_context *ctx);
 void xc_ia64_bind_prefix(xc_context *ctx, xc_line *first, uint64_t start);
+int xc_ia64_entry_label(xc_context *ctx, xc_line *first, uint64_t start);
 int xc_append(xc_context *ctx, const void *bytes, size_t size);
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value);
+/* Does the source declare a symbol of this name anywhere? */
+int xc_symbol_declared(xc_context *ctx, const char *name);
 int xc_error(xc_context *ctx, const char *format, ...);
 int xc_eval(xc_context *ctx, const char *text, uint64_t *value);
 int xc_emit(xc_context *ctx, uint64_t value, unsigned size);
