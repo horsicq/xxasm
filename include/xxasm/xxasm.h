@@ -84,6 +84,7 @@ typedef struct xxasm_diagnostic {
     size_t line, related_line; /* One-based consumer/producer source lines. */
     uint32_t resource_id, resource_index; /* IA-64 public dependency resource. */
     uint8_t severity, kind, confidence; /* CDISASM_IA64_DEP_* when applicable. */
+    uint8_t semantics; /* CDISASM_IA64_DEP_DATA/INSTR/SPECIAL: a srlz is needed, not a stop. */
     char message[256];
 } xxasm_diagnostic;
 typedef void (*xxasm_diagnostic_callback)(const xxasm_diagnostic *diagnostic, void *user);

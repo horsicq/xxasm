@@ -34,7 +34,11 @@ typedef struct ia_dependency_state {
     uint8_t *taken;
     size_t count, capacity;
     int last_automatic;
+    unsigned serial_found; /* unserialized requirements in the newest bundle */
 } ia_dependency_state;
+#define IA_DEP_DIAGNOSE 1u        /* report group-boundary dependencies */
+#define IA_DEP_DIAGNOSE_SERIAL 2u /* report data/instruction serialization */
+#define IA_DEP_AUTOMATIC 4u       /* stops may still be placed */
 typedef struct ia_choice {
     unsigned template_value, count, padding, slot[3], item[3];
 } ia_choice;
@@ -681,10 +685,29 @@ static ia_dependency_state *ia_dependency_state_get(xc_context *ctx)
 typedef struct ia_dependency_scan {
     xc_context *ctx;
     ia_dependency_state *state;
-    size_t count;
+    size_t count, serial;
     unsigned first_slot;
-    int diagnose;
+    unsigned mode;
 } ia_dependency_scan;
+
+/* Source order is not an execution path across an unconditional transfer.
+ * In-flight state from before a known-taken short branch or rfi is not
+ * carried to the instructions listed after it. */
+static int ia_path_broken(const ia_dependency_state *state, const cdisasm_ia64_dependency *dependency)
+{
+    size_t b;
+    unsigned i;
+    for (b = dependency->first.bundle_index; b <= dependency->second.bundle_index; ++b)
+        for (i = 0; i < state->bundles[b].logical_count; ++i) {
+            const cdisasm_ia64_instruction *instruction = &state->bundles[b].instruction[i];
+            unsigned slot = instruction->slot_index;
+            if (b == dependency->first.bundle_index && slot <= dependency->first.slot) continue;
+            if (b == dependency->second.bundle_index && slot >= dependency->second.slot) continue;
+            if (state->taken[b * 3 + slot] == CDISASM_IA64_EFFECT_TRUE ||
+                !strcmp(cdisasm_ia64_forms()[instruction->form_id - 1].name, "rfi")) return 1;
+        }
+    return 0;
+}
 
 static void CDISASM_CALL ia_dependency_found(const cdisasm_ia64_dependency *dependency, void *user)
 {
@@ -692,10 +715,21 @@ static void CDISASM_CALL ia_dependency_found(const cdisasm_ia64_dependency *depe
     xc_context *ctx = scan->ctx;
     xxasm_diagnostic message;
     const char *name;
+    int serial = dependency->kind == CDISASM_IA64_DEP_SERIALIZER || dependency->semantics >= CDISASM_IA64_DEP_DATA;
     if (dependency->second.bundle_index != scan->state->count) return;
-    ++scan->count;
-    if (dependency->second.slot < scan->first_slot) scan->first_slot = dependency->second.slot;
-    if (!scan->diagnose || !ctx->final) return;
+    if (serial && ia_path_broken(scan->state, dependency)) return;
+    /* A serialization requirement is met by srlz.d/srlz.i, never by a stop
+     * alone (SDM2 section3.2 pp2:17-19). Automatic layout places only the
+     * stops an already written srlz needs; it never adds instructions. */
+    if (serial && !((scan->mode & IA_DEP_AUTOMATIC) && dependency->remedy == CDISASM_IA64_DEP_REMEDY_GROUP)) {
+        if (dependency->kind == CDISASM_IA64_DEP_SERIALIZER) return;
+        ++scan->serial;
+        if (!(scan->mode & IA_DEP_DIAGNOSE_SERIAL) || !ctx->final) return;
+    } else {
+        ++scan->count;
+        if (dependency->second.slot < scan->first_slot) scan->first_slot = dependency->second.slot;
+        if (!(scan->mode & IA_DEP_DIAGNOSE) || !ctx->final) return;
+    }
     memset(&message, 0, sizeof(message));
     message.line = scan->state->lines[dependency->second.bundle_index][dependency->second.slot];
     message.related_line = scan->state->lines[dependency->first.bundle_index][dependency->first.slot];
@@ -703,12 +737,16 @@ static void CDISASM_CALL ia_dependency_found(const cdisasm_ia64_dependency *depe
     message.resource_index = dependency->resource_index;
     message.kind = dependency->kind;
     message.confidence = dependency->confidence;
+    message.semantics = dependency->semantics;
     message.severity = ctx->ia64_dependency_error ? XXASM_DIAGNOSTIC_ERROR : XXASM_DIAGNOSTIC_WARNING;
     name = cdisasm_ia64_dependency_resource_name(dependency->resource_id);
-    snprintf(message.message, sizeof(message.message), "IA-64 %s %s dependency on %s[%u] with line %zu (SDM%s p%s:%u)",
+    snprintf(message.message, sizeof(message.message), "IA-64 %s %s dependency on %s[%u] with line %zu%s (SDM%s p%s:%u)",
              dependency->confidence == CDISASM_IA64_DEP_POSSIBLE ? "possible" : "definite",
              dependency->kind == CDISASM_IA64_DEP_RAW ? "RAW" : dependency->kind == CDISASM_IA64_DEP_WAW ? "WAW" : "WAR",
              name ? name : "resource", (unsigned)dependency->resource_index, message.related_line,
+             !serial ? "" : dependency->semantics == CDISASM_IA64_DEP_INSTR ? " needs instruction serialization (srlz.i)" :
+             dependency->semantics == CDISASM_IA64_DEP_DATA ? " needs data serialization (srlz.d)" :
+             " needs data serialization (srlz.d, special case)",
              dependency->source_update ? "-U" : "3", dependency->source_update ? "" : "3", (unsigned)dependency->manual_page);
     if (ctx->diagnostic) ctx->diagnostic(&message, ctx->diagnostic_user);
     if (ctx->ia64_dependency_error && ctx->error && !ctx->error->message[0]) {
@@ -718,7 +756,7 @@ static void CDISASM_CALL ia_dependency_found(const cdisasm_ia64_dependency *depe
 }
 
 static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice *choice,
-                               const cdisasm_ia64_bundle *bundle, int diagnose,
+                               const cdisasm_ia64_bundle *bundle, unsigned mode,
                                unsigned *first_slot)
 {
     ia_dependency_state *state = ia_dependency_state_get(ctx);
@@ -754,8 +792,9 @@ static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice 
             state->taken[state->count * 3 + instruction->slot_index] = CDISASM_IA64_EFFECT_TRUE;
     }
     options.branch_taken = state->taken;
+    if (mode & IA_DEP_AUTOMATIC) options.flags = CDISASM_IA64_DEP_OPTION_SERIALIZER_ADVICE;
     memset(&scan, 0, sizeof(scan));
-    scan.ctx = ctx; scan.state = state; scan.first_slot = 3; scan.diagnose = diagnose;
+    scan.ctx = ctx; scan.state = state; scan.first_slot = 3; scan.mode = mode;
     issues = cdisasm_ia64_analyze_dependencies(state->bundles, state->count + 1, &options, ia_dependency_found, &scan, &report);
     if (issues & (CDISASM_IA64_DEP_BAD_ARGUMENT | CDISASM_IA64_DEP_BAD_INSTRUCTION | CDISASM_IA64_DEP_NO_MEMORY)) {
         xc_error(ctx, "IA-64 dependency analysis failed (0x%x)", (unsigned)issues); return -1;
@@ -763,6 +802,7 @@ static int ia_dependency_check(xc_context *ctx, ia_item *items, const ia_choice 
     /* INCOMPLETE is not a dependency-free certificate. The supported subset is
      * documented; this encoder cannot establish execution-state legality. */
     *first_slot = scan.first_slot;
+    state->serial_found = scan.serial ? 1u : 0u;
     return scan.count ? 1 : 0;
 }
 
@@ -781,11 +821,15 @@ static int ia_emit_bundle(xc_context *ctx, ia_item *items, const ia_choice *choi
         ctx->ia64_previous_stop = (decoded.stop_mask & 4u) != 0;
         return xc_append(ctx, bytes, 16);
     }
-    dependencies = ia_dependency_check(ctx, items, choice, &decoded, !automatic, &first_slot);
+    dependencies = ia_dependency_check(ctx, items, choice, &decoded,
+                                       (automatic ? IA_DEP_AUTOMATIC : IA_DEP_DIAGNOSE) | IA_DEP_DIAGNOSE_SERIAL, &first_slot);
     if (dependencies < 0 || (dependencies && !automatic && ctx->final && ctx->ia64_dependency_error)) return 0;
     if (dependencies && automatic) return xc_error(ctx, "IA-64 automatic bundle still has an unresolved dependency");
-    if (!xc_append(ctx, bytes, 16)) return 0;
     state = (ia_dependency_state *)ctx->ia64_dependencies;
+    /* A missing srlz is reported in both layout modes; the error option
+     * rejects it as it rejects a missing stop under .explicit. */
+    if (state->serial_found && ctx->final && ctx->ia64_dependency_error) return 0;
+    if (!xc_append(ctx, bytes, 16)) return 0;
     ++state->count;
     state->last_automatic = automatic;
     ctx->ia64_previous_stop = (decoded.stop_mask & 4u) != 0;
@@ -818,7 +862,7 @@ static int ia_stop_before(xc_context *ctx)
         int dependencies;
         padding.template_value = 1;
         if (!ia_build_bundle(&probe, NULL, &padding, bytes, &decoded)) return 0;
-        dependencies = ia_dependency_check(ctx, NULL, &padding, &decoded, 0, &first_slot);
+        dependencies = ia_dependency_check(ctx, NULL, &padding, &decoded, IA_DEP_AUTOMATIC, &first_slot);
         if (dependencies < 0) return 0;
         if (dependencies)
             return xc_error(ctx, "IA-64 automatic boundary after explicit code has a dependency; end the explicit bundle with ;;");
@@ -1005,7 +1049,7 @@ int xc_ia64_run(xc_context *ctx, xc_line *lines, size_t count, size_t *used)
             dependencies = ia_build_bundle(&probe, items, &choice, bytes, &decoded);
             if (!dependencies) return 0;
             if (dependencies == 2) break;
-            dependencies = ia_dependency_check(ctx, items, &choice, &decoded, 0, &slot);
+            dependencies = ia_dependency_check(ctx, items, &choice, &decoded, IA_DEP_AUTOMATIC, &slot);
             if (dependencies < 0) return 0;
             if (!dependencies) break;
             for (k = 0; k < choice.count && choice.slot[k] < slot; ++k) { }
