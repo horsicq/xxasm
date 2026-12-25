@@ -12,12 +12,33 @@ Unpublished release candidate; version remains 0.9.0. Pairs with cdisasm 12.21.0
 - Add GNU-compatible alloc/.regstk source-frame declarations, inN/locN/outN
   and indexed .rotr/.rotf/.rotp names, with optional strict/off frame policies.
   Source declarations are lexical; no runtime CFM or control-flow state is inferred.
-- Use cdisasm's partial dependency analysis in automatic packing. Insert stops
-  for modeled hazards, 42 mandatory trailing-stop forms and three leading-group
+- Use cdisasm's dependency analysis in automatic packing. Insert stops for
+  modeled hazards, 42 mandatory trailing-stop forms and three leading-group
   forms, including dependencies on generated padding. Preserve explicit bytes
   and expose warnings via per-call callbacks or --ia64-dependency-error.
-  Serialization, remaining RSE effects, dynamic identities and full exception
-  coverage remain incomplete; assembly is not a dependency-free certificate.
+  Assembly is not a dependency-free certificate.
+- Check serialization: place the stops a written `srlz.d`/`srlz.i` needs and
+  report every other open requirement as a warning (an error with the option
+  above). xxasm never inserts a serialization instruction.
+  `xxasm_diagnostic` grew by a `semantics` member inside the unpublished 0.9.0
+  line; it tells a serialization requirement from a stop-fixable conflict.
+- Treat a label as a join: predicate and index-register knowledge from above
+  the label is not used below it. Inside a braced bundle only a label on slot
+  0 is a join.
+- Analyze each emitted bundle once through cdisasm's incremental session API,
+  and use constants loaded with `movl`/`adds`/`addl` and the `alloc` frame to
+  prove or exclude index, region, UNAT-bit and rotating-register overlaps.
+  A 10,000-line automatic source assembles in about 3 seconds.
+- Fix `brp` with a branch-register name in automatic mode ("layout changed
+  during final emission"): a name such as `b1` is a label only when the source
+  declares it. End the group at `br.ia`, which is taken unconditionally.
+- Open, not decided in this release: whether xxasm may insert `srlz`
+  instructions, and whether it gets directives that restate predicate
+  relations or register values after a label (GNU has `.pred.rel` and
+  `.reg.val`). Not checked, because the manuals do not settle them: the
+  CR[GPTA] register number, CPUID, CR[LID] write-after-write, the CR[EOI]/
+  CR[IVR] rows without a second instruction class and implementation-specific
+  RSE state.
 - Use checked shared alias expansion: generic break/nop/hint stays imm21 in
   MLX, unsigned decrement aliases reject zero, and cmp4 source notation retains
   its 2^32 endpoint. Share reviewed PSR/predicate/native-facility checks and keep

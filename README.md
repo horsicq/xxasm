@@ -91,10 +91,15 @@ hazards and mandatory boundaries; explicit/braced code preserves bytes and
 reports dependency warnings, or errors with `--ia64-dependency-error`.
 Missing or misplaced `srlz.d`/`srlz.i` serialization is reported as a warning;
 xxasm never inserts a serialization instruction.
-The checker remains partial: implementation-specific RSE state, register
+A label is a join: predicate and index-register knowledge is not carried
+across it. Not checked: implementation-specific RSE state, register
 values the source does not establish and the special cases the manuals leave
-open are not checked. Successful assembly is not a
-dependency-free certificate. Source frame/rotating declarations are supported;
+open. Successful assembly is not a
+dependency-free certificate.
+Two design decisions are open and not made in this release: whether xxasm may
+insert `srlz` instructions (now it never does), and whether it gets directives
+that restate predicate relations or register values after a label (GNU has
+`.pred.rel` and `.reg.val`). Source frame/rotating declarations are supported;
 `.framecheck strict` adds bounds checks against a declared frame.
 Round A full-scope static/manual acceptance passes for all 123 formats, 2,812
 recipes and 485 aliases, with zero pending ledger items. Native catalog checks
