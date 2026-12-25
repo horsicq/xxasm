@@ -89,8 +89,10 @@ Select `ia64`, `ia64-sdm23`, `itanium`, `itanium2`, `itanium9300` or `itanium950
 Write `;;` for explicit stops. Automatic mode inserts stops for modeled
 hazards and mandatory boundaries; explicit/braced code preserves bytes and
 reports dependency warnings, or errors with `--ia64-dependency-error`.
-The checker remains partial: serialization, full RSE effects, runtime identities
-and the complete exception matrix are open. Successful assembly is not a
+Missing or misplaced `srlz.d`/`srlz.i` serialization is reported as a warning;
+xxasm never inserts a serialization instruction.
+The checker remains partial: full RSE effects, runtime identities, some special
+cases and the complete exception matrix are open. Successful assembly is not a
 dependency-free certificate. Source frame/rotating declarations are supported;
 `.framecheck strict` adds bounds checks against a declared frame.
 Round A full-scope static/manual acceptance passes for all 123 formats, 2,812
