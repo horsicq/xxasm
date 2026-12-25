@@ -152,6 +152,8 @@ static int xh_number_field(const cdisasm_h8300_opspec *s, int64_t v, xh_token *t
         return tok->ncand > 0;
     }
     if (!s->scale) return 0;
+    /* fields are at most 32 bits, scale and add small: anything beyond 2^40 does not fit (and v - add must not overflow) */
+    if (v < -(INT64_C(1) << 40) || v > (INT64_C(1) << 40)) return 0;
     v -= s->add;
     if (v % s->scale) return 0;
     v /= s->scale;
@@ -205,7 +207,12 @@ static int xh_token_parse(xc_context *ctx, const cdisasm_h8300_opspec *s, int h8
             if ((r = xh_eval(ctx, t, &v, &unres)) <= 0) return r;
             tok->unresolved = unres;
             if (unres) return 1;
-            d = (int64_t)(int32_t)(uint32_t)(v - (int64_t)ctx->pc - s->pc_add);
+            {
+                /* the displacement in 64 bits (unsigned: no overflow); a 32-bit wrap only between 32-bit addresses */
+                uint64_t from = ctx->pc + s->pc_add, diff = (uint64_t)v - from;
+                d = (int64_t)(int32_t)(uint32_t)diff;
+                if ((int64_t)diff != d && ((uint64_t)v > UINT32_MAX || from > UINT32_MAX)) return 0;
+            }
             if (has_want && d != want) return 0; /* objdump prints the displacement of this form */
             tok->value = (int64_t)(ctx->pc + s->pc_add + (uint64_t)d); /* the target as cdisasm computes it */
             d -= s->add;
@@ -476,35 +483,6 @@ int xc_h8300_processor_valid(xc_context *ctx)
 }
 
 #else
-
-/* tries the candidate field values of tokens i.. (overlapping fields must agree): 1 bytes found */
-static int xh_search(xc_context *ctx, const cdisasm_h8300_form *form, uint32_t tid, int h8300_names, char **tokens, xh_token *toks, uint32_t i,
-                     uint8_t *bytes, uint32_t *budget)
-{
-    const cdisasm_h8300_opspec *specs = cdisasm_h8300_opspecs();
-    cdisasm_h8300_instruction in;
-    uint32_t c, k;
-    if (i < form->operand_count) {
-        if (!tokens[i]) return xh_search(ctx, form, tid, h8300_names, tokens, toks, i + 1, bytes, budget);
-        for (c = 0; c < toks[i].ncand; ++c) {
-            toks[i].field = toks[i].cand[c];
-            if (xh_search(ctx, form, tid, h8300_names, tokens, toks, i + 1, bytes, budget)) return 1;
-            if (!*budget) return 0;
-        }
-        return 0;
-    }
-    if (!*budget) return 0;
-    --*budget;
-    memcpy(bytes, form->match, form->length);
-    for (k = 0; k < form->operand_count; ++k)
-        if (tokens[k]) cdisasm_h8300_field_put(&specs[form->op[k]], bytes, toks[k].field);
-    for (k = 0; k < form->operand_count; ++k) /* a later field overwrote shared bits of an earlier one */
-        if (tokens[k] && cdisasm_h8300_field_get(&specs[form->op[k]], bytes) != toks[k].field) return 0;
-    if (cdisasm_h8300_decode(ctx->processor, CDISASM_H8300_MODE_STRICT, bytes, form->length, ctx->pc, NULL, &in) != form->length) return 0;
-    for (k = 0; k < form->operand_count; ++k)
-        if (!tokens[k]) toks[k].value = in.operand[k].value, toks[k].field = in.operand[k].field;
-    return xh_same(&in, tid, h8300_names, toks, form->operand_count);
-}
 
 int xc_encode_h8300(xc_context *ctx, const char *word, const char *text)
 {

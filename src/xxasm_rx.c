@@ -230,6 +230,8 @@ static int xr_operand(xc_context *ctx, const cdisasm_rx_form *form, uint32_t i, 
                 st->unresolved = st->skip[i] = true;
                 return 1;
             }
+            /* the encodings are compared in 32 bits: a value beyond them would wrap */
+            if (v < -(int64_t)UINT32_MAX || v > (int64_t)UINT32_MAX) return 0;
             if (form->kind[i] == CDISASM_RX_OPK_BFSUM || form->kind[i] == CDISASM_RX_OPK_BFDIFF ||
                 (form->operand_count > 0 && (form->kind[0] == CDISASM_RX_OPK_BFSUM))) {
                 st->brute = true; /* bfmov: the three immediates share one field */
@@ -252,6 +254,8 @@ static int xr_operand(xc_context *ctx, const cdisasm_rx_form *form, uint32_t i, 
                 st->unresolved = st->skip[i] = true;
                 return 1;
             }
+            /* a 32-bit address (or one pc reaches without a wrap); others would wrap silently */
+            if ((v < INT32_MIN || v > (int64_t)UINT32_MAX) && (int64_t)((uint64_t)v - pc) != (int64_t)(int32_t)(uint32_t)((uint64_t)v - pc)) return 0;
             v = (int64_t)(int32_t)(uint32_t)((uint64_t)v - pc);
             if (form->kind[i] == CDISASM_RX_OPK_PCREL3) {
                 if (v < 3 || v > 10) return 0;
