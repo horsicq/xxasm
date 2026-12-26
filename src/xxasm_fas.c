@@ -15,6 +15,7 @@
  * own inverse); tests/test_fas.c rebuilds whole files that way.
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_FAS
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_fas.h>
@@ -165,7 +166,7 @@ static int parse_real(xc_context *ctx, const char **ps, fas_out *o)
         tok[n] = 0;
         if (!n) return xc_error(ctx, "expected a real number");
         errno = 0;
-        d = strtod(tok, &end);
+        d = xc_strtod_c(tok, &end);
         if (*end) return xc_error(ctx, "invalid real number '%s'", tok);
         memcpy(&bits, &d, sizeof(bits));
         s += n;

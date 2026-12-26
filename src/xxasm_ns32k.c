@@ -31,6 +31,7 @@
  * address as the decimal displacement read as hexadecimal ("@0x1286" for
  * @1286); xxasm reads @expr as the address itself. */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -292,7 +293,7 @@ static int xn_immediate(xc_context *ctx, xn_out *o, const xn_gen *g, uint32_t ty
         bits = g->imm_bits;
     } else if (type == CDISASM_NS32K_TYPE_F || type == CDISASM_NS32K_TYPE_L) {
         char *end;
-        double d = strtod(g->imm_text, &end);
+        double d = xc_strtod_c(g->imm_text, &end);
         if (end == g->imm_text || *xc_trim(end)) {
             int64_t v = 0;
             bool sym = false;

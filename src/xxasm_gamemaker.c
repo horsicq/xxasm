@@ -26,6 +26,7 @@
  * decode to the same text. Mnemonics and names are case-insensitive.
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_GAMEMAKER
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_gamemaker.h>
@@ -298,7 +299,7 @@ int xc_encode_gamemaker(xc_context *ctx, const char *name, char *text, uint8_t *
                             s += 9;
                         } else {
                             if (!(isdigit((unsigned char)*s) || ((*s == '-' || *s == '+' || *s == '.') && s[1]))) return xc_error(ctx, "invalid double '%s'", s);
-                            d = strtod(s, &e);
+                            d = xc_strtod_c(s, &e);
                             if (e == s) return xc_error(ctx, "invalid double '%s'", s);
                             memcpy(&bits, &d, sizeof(bits));
                             s = e;

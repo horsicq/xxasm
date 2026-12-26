@@ -10,6 +10,7 @@
  * is accepted only when cdisasm decodes it under the selected CPU, revision,
  * encoding and byte order and prints exactly the requested operands. */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1782,7 +1783,7 @@ static int xm_at_macro(xc_context *ctx, const char *name, char **operands, size_
         /* No literal pool in a flat binary: build the bits in $at and move
          * them (zero halves come from $0). */
         char *end;
-        double number = strtod(operands[1], &end);
+        double number = xc_strtod_c(operands[1], &end);
         uint32_t half[2];
         int f, k;
         if (end == operands[1] || *xc_trim(end)) return xc_error(ctx, "%s requires a floating-point literal", name);

@@ -13,6 +13,7 @@
  * its compressed form when one exists (`.option norvc` disables this), the
  * shortest verified encoding not shorter than the previous pass. */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -286,12 +287,12 @@ static int xr_fli(const char *name)
                                            "8.0", "16.0", "128.0", "256.0", "32768.0", "65536.0", "inf", "nan"};
     int i;
     char *end;
-    double v = strtod(name, &end);
+    double v = xc_strtod_c(name, &end);
     for (i = 0; i < 32; ++i)
         if (!strcmp(name, values[i])) return i;
     if (end != name && !*end)
         for (i = 0; i < 32; ++i)
-            if (i != 1 && i < 30 && strtod(values[i], NULL) == v) return i;
+            if (i != 1 && i < 30 && xc_strtod_c(values[i], NULL) == v) return i;
     return -1;
 }
 

@@ -26,6 +26,7 @@
  * is the real one (spirv-dis prints such a name garbled, "LSLGdts.054.").
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_SPIRV
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_spirv.h>
@@ -457,13 +458,13 @@ static int parse_float_token(const spv_tok *t, int dbl, uint64_t *bits)
     memcpy(buf, t->p, t->n);
     buf[t->n] = 0;
     if (dbl) {
-        double d = strtod(buf, &end);
+        double d = xc_strtod_c(buf, &end);
         uint64_t u;
         if (*end || end == buf) return 0;
         memcpy(&u, &d, 8);
         *bits = u;
     } else {
-        float f = strtof(buf, &end);
+        float f = xc_strtof_c(buf, &end);
         uint32_t u;
         if (*end || end == buf) return 0;
         memcpy(&u, &f, 4);

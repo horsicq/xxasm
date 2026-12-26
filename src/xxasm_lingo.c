@@ -30,6 +30,7 @@
  * meaning.
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_LINGO
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_lingo.h>
@@ -101,7 +102,7 @@ static int parse_float(const char *s, uint32_t *bits)
     if (!(isdigit((unsigned char)s[0]) || s[0] == '.' || ((s[0] == '-' || s[0] == '+') && (isdigit((unsigned char)s[1]) || s[1] == '.' || lieq(s + 1, "inf")))) &&
         !lieq(s, "inf"))
         return 0;
-    f = strtof(s, &end);
+    f = xc_strtof_c(s, &end);
     if (!end || *end) return 0;
     memcpy(bits, &f, 4);
     return 1;

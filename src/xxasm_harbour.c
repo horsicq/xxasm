@@ -19,6 +19,7 @@
  * unless a second operand gives the last byte.
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_HARBOUR
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_harbour.h>
@@ -244,7 +245,7 @@ static int double_lit(xc_context *ctx, const char *s, uint64_t *bits)
     if (ieq(s, "inf") || ieq(s, "+inf")) d = HUGE_VAL;
     else if (ieq(s, "-inf")) d = -HUGE_VAL;
     else {
-        d = strtod(s, &end);
+        d = xc_strtod_c(s, &end);
         if (end == s || !at_end(end)) return xc_error(ctx, "bad number %s", s);
     }
     memcpy(bits, &d, sizeof(d));

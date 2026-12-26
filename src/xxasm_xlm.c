@@ -35,6 +35,7 @@
  *                 lines where the class matters.
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_XLM
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_xlm.h>
@@ -623,7 +624,7 @@ static int encode_token(xc_context *ctx, const char *m, size_t mlen, const char 
                     bits = s[0] == '-' ? UINT64_C(0xFFF0000000000000) : UINT64_C(0x7FF0000000000000);
                     p = s + (s[0] == '-' ? 4 : 3);
                 } else {
-                    d = strtod(s, &end);
+                    d = xc_strtod_c(s, &end);
                     if (end == s) return xc_error(ctx, "expected a number");
                     memcpy(&bits, &d, sizeof(bits));
                     p = end;
@@ -834,7 +835,7 @@ static int primary(xlm_parser *ps, size_t *head)
     }
     if (isdigit((unsigned char)*s) || (*s == '.' && isdigit((unsigned char)s[1]))) {
         char *end;
-        double d = strtod(s, &end);
+        double d = xc_strtod_c(s, &end);
         const char *t;
         int integral = 1;
         for (t = s; t < end; ++t)

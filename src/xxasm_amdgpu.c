@@ -17,6 +17,7 @@
  * Spacing is normalised (", " between operands, single spaces); branch
  * operands are the signed word offset LLVM prints (no symbols). */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -254,7 +255,7 @@ static uint32_t xg_literals(const char *s, uint32_t *out)
         }
     }
     {
-        double d = strtod(tok, &end);
+        double d = xc_strtod_c(tok, &end);
         float f = (float)d;
         uint32_t u;
         uint64_t q;

@@ -15,6 +15,7 @@
  * its own features: MAC/EMAC operands are d1.u / d2.l<< / (a0)& / acc0
  * (GNU's %d1u, separate <<, and %acc spellings are accepted). */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -593,7 +594,7 @@ static bool xk_float_literal(const char *text)
 {
     char *end;
     if (text[0] == '$' || (text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))) return false;
-    (void)strtod(text, &end);
+    (void)xc_strtod_c(text, &end);
     if (end == text || *end) return false;
     return strpbrk(text, ".eEnN") != NULL;
 }
@@ -636,7 +637,7 @@ static int xk_immediate(xc_context *ctx, const xk_operand *op, char size, unsign
     *high = 0;
     if ((size == 's' || size == 'd' || size == 'x') && xk_float_literal(op->text)) {
         char *end;
-        double d = strtod(op->text, &end);
+        double d = xc_strtod_c(op->text, &end);
         if (end == op->text || *xc_trim(end)) return xc_error(ctx, "invalid floating-point immediate '%s'", op->text);
         if (size == 's') {
             float f = (float)d;

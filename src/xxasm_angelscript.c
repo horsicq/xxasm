@@ -27,6 +27,7 @@
  *                   byte 1 in bits 0-7 and the unused word in bits 8-23
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_ANGELSCRIPT
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_angelscript.h>
@@ -115,7 +116,7 @@ static int parse_float(const char *s, uint32_t *bits)
     } else {
         if (!(isdigit((unsigned char)s[0]) || ((s[0] == '-' || s[0] == '+') && (isdigit((unsigned char)s[1]) || s[1] == '.')) || s[0] == '.')) return 0;
         errno = 0;
-        f = strtof(s, &end);
+        f = xc_strtof_c(s, &end);
         if (end == s || *skip_ws(end) != '\0' || isinf(f) || isnan(f)) return 0;
     }
     memcpy(bits, &f, sizeof(*bits));

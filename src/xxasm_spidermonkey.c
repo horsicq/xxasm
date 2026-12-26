@@ -20,6 +20,7 @@
  * 4, 0", "GetAliasedVar 1, 3", "LoopHead 0, 1".
  */
 #include "xxasm_internal.h"
+#include "xxasm_float.h"
 #if XXASM_USE_SPIDERMONKEY
 #include <xxbyte/xxbyte.h>
 #include <xxbyte/xxbyte_spidermonkey.h>
@@ -95,7 +96,7 @@ static int parse_double(xc_context *ctx, char *text, uint64_t *bits)
     for (end = text; *end; ++end)
         if (!isdigit((unsigned char)*end) && !strchr("+-.eE", *end)) return xc_error(ctx, "invalid number '%s'", text);
     errno = 0;
-    d = strtod(text, &end);
+    d = xc_strtod_c(text, &end);
     if (end == text || *end) return xc_error(ctx, "invalid number '%s'", text);
     memcpy(bits, &d, sizeof(d));
     return 1;
