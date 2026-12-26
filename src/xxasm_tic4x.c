@@ -152,13 +152,27 @@ static int xf_float_literal(const char *t)
     return !*t;
 }
 
+/* Value of a float literal (xf_float_literal): 0 when it is not finite ("1e999")
+ * or when a literal that is not zero underflows to zero ("1e-400"). */
+static int xf_float_value(const char *t, double *value)
+{
+    char *end = NULL;
+    double d = strtod(t, &end);
+    if (!end || *end || !isfinite(d)) return 0;
+    if (d == 0.0)
+        for (; *t && *t != 'e' && *t != 'E'; ++t)
+            if (*t >= '1' && *t <= '9') return 0;
+    *value = d;
+    return 1;
+}
+
 /* Nearest 16-bit short float; 0 when the value has no encoding. */
 static int xf_short_float(double value, uint32_t *raw)
 {
     int exponent = 0;
     double g;
     long fraction;
-    if (value != value) return 0;
+    if (!isfinite(value)) return 0;
     if (value == 0.0) return *raw = 0x8000u, 1;
     if (value > 0.0) {
         /* value = (1 + fraction/2048) * 2^exponent */
@@ -312,7 +326,8 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
             return 1;
         case CDISASM_TIC4X_OPK_IND:
             if ((r = xf_indirect(ctx, tok, &mod, &ar, &disp, &has_disp)) <= 0) return r;
-            if (has_disp == 2) return 0; /* the displacement must be known */
+            /* a displacement that is not known yet (a symbol defined later) is checked in the final pass */
+            if (has_disp == 2) s->unresolved = true, disp = 0;
             if (mod >= 8u) disp = 0;
             else if (disp < 0 || disp > 255) return 0;
             xf_put(s, 0xFFFFu, 0, mod << 11 | ar << 8 | (uint32_t)disp);
@@ -329,7 +344,8 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
         case CDISASM_TIC4X_OPK_I8H:
         case CDISASM_TIC4X_OPK_I8L:
             if ((r = xf_indirect(ctx, tok, &mod, &ar, &disp, &has_disp)) <= 0) return r;
-            if (has_disp == 2 || (mod < 8u && disp != 1)) return 0;
+            if (has_disp == 2) s->unresolved = true;
+            else if (mod < 8u && disp != 1) return 0;
             raw = mod << 3 | ar;
             if (kind == CDISASM_TIC4X_OPK_I8H || kind == CDISASM_TIC4X_OPK_E8H) xf_put(s, 0xFF00u, 8, raw);
             else xf_put(s, 0xFFu, 0, raw);
@@ -337,17 +353,16 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
         case CDISASM_TIC4X_OPK_J8H:
         case CDISASM_TIC4X_OPK_J8L:
             if ((r = xf_indirect(ctx, tok, &mod, &ar, &disp, &has_disp)) <= 0) return r;
-            if (has_disp == 2 || mod != CDISASM_TIC4X_MOD_PRE_ADD || disp < 0 || disp > 31) return 0;
+            if (mod != CDISASM_TIC4X_MOD_PRE_ADD) return 0;
+            if (has_disp == 2) s->unresolved = true, disp = 0;
+            else if (disp < 0 || disp > 31) return 0;
             raw = (uint32_t)disp << 3 | ar;
             if (kind == CDISASM_TIC4X_OPK_J8H) xf_put(s, 0xFF00u, 8, raw);
             else xf_put(s, 0xFFu, 0, raw);
             return 1;
         case CDISASM_TIC4X_OPK_FI: {
-            char *end = NULL;
-            double d;
-            if (!xf_float_literal(tok)) return 0;
-            d = strtod(tok, &end);
-            if (!end || *end || !xf_short_float(d, &raw)) return 0;
+            double d = 0.0;
+            if (!xf_float_literal(tok) || !xf_float_value(tok, &d) || !xf_short_float(d, &raw)) return 0;
             xf_put(s, 0xFFFFu, 0, raw);
             return 1;
         }
@@ -367,17 +382,20 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
             xf_put(s, 0xFFFFu, 0, (uint32_t)v);
             return 1;
         case CDISASM_TIC4X_OPK_S8:
-            if (unres || v < -128 || v > 127) return 0;
+            if (unres) s->unresolved = true;
+            else if (v < -128 || v > 127) return 0;
             xf_put(s, 0xFFu, 0, (uint32_t)v & 0xFFu);
             return 1;
         case CDISASM_TIC4X_OPK_U5:
             /* printed 0..31; TI sign-extends the field, so -16..-1 are the same as 16..31 */
-            if (unres || v < -16 || v > 31) return 0;
+            if (unres) s->unresolved = true;
+            else if (v < -16 || v > 31) return 0;
             xf_put(s, 0x001F0000u, 16, (uint32_t)v & 31u);
             return 1;
         case CDISASM_TIC4X_OPK_TN5:
         case CDISASM_TIC4X_OPK_TN9:
-            if (unres || v < 0 || v > (kind == CDISASM_TIC4X_OPK_TN5 ? 31 : 511)) return 0;
+            if (unres) s->unresolved = true;
+            else if (v < 0 || v > (kind == CDISASM_TIC4X_OPK_TN5 ? 31 : 511)) return 0;
             /* the C3x trap number is written 0x20 + n (SPRU031); objdump ignores bit 5 */
             xf_put(s, 0x1FFu, 0, kind == CDISASM_TIC4X_OPK_TN5 ? 0x20u | (uint32_t)v : (uint32_t)v);
             return 1;
@@ -412,7 +430,7 @@ static int xf_c30_float(double value, uint32_t *raw)
 {
     double best = 0.0;
     uint32_t e, sign, found = 0;
-    if (value != value) return 0;
+    if (!isfinite(value)) return 0;
     if (value == 0.0) return *raw = 0x8000u, 1;
     for (e = 0; e < 16u; ++e) {
         double scale = (double)(1u << e);
@@ -482,22 +500,21 @@ static int xf_c30_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_st
             if ((r = xf_indirect(ctx, tok, &mod, &ar, &disp, &has_disp)) <= 0) return r;
             if (kind == CDISASM_TIC4X_OPK_KIND) {
                 /* the displacement is always written in this syntax; without one it is 1 as in TI's */
-                if (has_disp == 2 || (mod >= 8u && has_disp)) return 0;
+                if (has_disp == 2) s->unresolved = true, disp = 0;
+                else if (mod >= 8u && has_disp) return 0;
                 if (mod < 8u && (disp < 0 || disp > 255)) return 0;
                 xf_put(s, 0xFFFFu, 0, mod << 11 | ar << 8 | (mod < 8u ? (uint32_t)disp : 0u));
                 return 1;
             }
             /* no displacement field: "*+arN" (or TI's "*+arN(1)") */
-            if (has_disp == 2 || (has_disp && (mod >= 8u || disp != 1))) return 0;
+            if (has_disp == 2) s->unresolved = true;
+            else if (has_disp && (mod >= 8u || disp != 1)) return 0;
             if (kind == CDISASM_TIC4X_OPK_KI8H) xf_put(s, 0xFF00u, 8, mod << 3 | ar);
             else xf_put(s, 0xFFu, 0, mod << 3 | ar);
             return 1;
         case CDISASM_TIC4X_OPK_KFI: {
-            char *end = NULL;
-            double d;
-            if (!xf_float_literal(tok)) return 0;
-            d = strtod(tok, &end);
-            if (!end || *end || !xf_c30_float(d, &raw)) return 0;
+            double d = 0.0;
+            if (!xf_float_literal(tok) || !xf_float_value(tok, &d) || !xf_c30_float(d, &raw)) return 0;
             xf_put(s, 0xFFFFu, 0, raw);
             return 1;
         }
@@ -518,11 +535,13 @@ static int xf_c30_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_st
             xf_put(s, 0xFFFFu, 0, (uint32_t)v);
             return 1;
         case CDISASM_TIC4X_OPK_KTN:
-            if (unres || v < 0 || v > 31) return 0;
+            if (unres) s->unresolved = true;
+            else if (v < 0 || v > 31) return 0;
             xf_put(s, 0x3Fu, 0, 0x20u | (uint32_t)v); /* TI writes 0x20 + n; objdump does not look at bit 5 */
             return 1;
         case CDISASM_TIC4X_OPK_KDP:
-            if (unres || v < 0 || v > 0xFF0000 || (v & 0xFFFF)) return 0;
+            if (unres) s->unresolved = true;
+            else if (v < 0 || v > 0xFF0000 || (v & 0xFFFF)) return 0;
             xf_put(s, 0xFFu, 0, (uint32_t)(v >> 16));
             return 1;
         case CDISASM_TIC4X_OPK_KA24:

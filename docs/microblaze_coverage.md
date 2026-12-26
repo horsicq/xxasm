@@ -86,7 +86,9 @@ them, except in the `// target` comment of a PC-relative branch.
   (`0xffffffff` is -1). If it does not fit -32768..32767, xxasm emits
   `imm HIGH` and then the instruction with the low half (8 bytes), exactly
   as gas does: `addik r1, r2, 0x12345678` gives `b0001234 30225678`,
-  `addik r1, r2, 0xffff` gives `b0000000 3022ffff`.
+  `addik r1, r2, 0xffff` gives `b0000000 3022ffff`. The number must be
+  -2147483648..4294967295; only one written with a minus sign is negative
+  (`0xffffffff80000000` is an error, where gas keeps the low 32 bits).
 - `imm N` may also be written as its own statement (-32768..65535), which is
   what the disassembly looks like. gas refuses that ("An IMM instruction
   should not be present in the .s file").
@@ -100,6 +102,10 @@ them, except in the `// target` comment of a PC-relative branch.
   PC-relative branch stores target - address. Such an expression must fit
   16 bits: xxasm does not widen a statement whose size depends on a symbol.
   Reach further with an explicit `imm` statement and the low half.
+- Addresses are 32 bits wide and wrap (as cdisasm's `branch_target` does). A
+  PC-relative target must be a 32-bit address (-2147483648..4294967295) or
+  lie within 16 bits of the instruction (code assembled above 4 GiB reaches
+  its own labels); any other target is an error.
 
 ## Residual differences from objdump
 
@@ -138,7 +144,28 @@ text assembles to its word.
 Run on 2026-12-25 with GNU binutils 2.47.20260726 (`all-objdump`,
 `microblaze-elf-as`), both black boxes.
 
-@CHECKS@
+| Check | Result |
+|---|---|
+| Discovery (`probe.py discover`): every word of every major opcode through objdump, big-endian | 2^32 - 1 words (not the zero word); 277 mnemonics, each one cube except `neg` |
+| Exhaustive differential, `microblaze_objdump_diff.py --exhaustive`, big-endian | 64 major opcodes, 4,294,967,295 words, 0 differences |
+| The same, little-endian | 64 major opcodes, 4,294,967,295 words, 0 differences |
+| Sampled differential with `imm` pairs and branch-target comments (`--random 50000`), at address 0 and ending at 2^32 | big 2 x 3,373,069 words, little 2 x 3,372,969 words, 0 differences |
+| ctest `cdisasm_microblaze_objdump_differential` (`--random 20000`) | passes (Release, ASAN/UBSAN, all-on builds) |
+| `cdisasm_microblaze_tests` | 1346 checks, 0 failures |
+| `xxasm_microblaze_tests` | 155 checks, 0 failures |
+| `xxasm_microblaze_catalog_audit` (every form: print, assemble, compare) | 282 forms; pass 17833, equivalent 151, pseudo 64, prefix pass 2571, prefix folded 117, gaps 0, mismatches 0 |
+| The same with `--samples 400 --seed 99` (ASAN/UBSAN build) | pass 111391, equivalent 1009, pseudo 400, prefix pass 16669, prefix folded 131, gaps 0, mismatches 0 |
+| gas cross-check `as_xcheck.py`, strict-mode texts of 280 mnemonics, each endianness | 32784 texts: 32698 identical bytes, 86 `imm` statements (gas refuses them), 0 gas rejects, 0 different |
+| gas cross-check, 32-bit immediates (automatic `imm`), each endianness | 5000 statements, 5000 identical |
+| gas cross-check of the syntax test's GAS-BEGIN..GAS-END lines (`--unit`) | 86 lines, 0 differ |
+
+"equivalent" in the catalog is a default-mode text that assembles to the
+canonical word of the same instruction (ignored bits cleared, `bsrli` for a
+bsrai/bslli word, `rpc` for an unnamed special register); "prefix folded"
+is an `imm` pair whose 32-bit value fits 16 bits, which assembles without
+the prefix. The exhaustive runs used the decoder before the last change,
+which only added the rejection of unknown decode-flag bits in
+`cdisasm_microblaze_decode`; the sampled runs and all tests ran after it.
 
 ## Limits
 

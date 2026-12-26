@@ -198,6 +198,8 @@ static int xg_build(xc_context *ctx, const cdisasm_xgate_form *form, const xg_op
                 d = op->kind == XG_KIND_STAR ? v : (int64_t)(int16_t)(uint16_t)((uint64_t)v - ctx->pc);
                 if (op->kind == XG_KIND_EXPR && (v < 0 || v > 0xFFFF)) return *range = "branch target is not a 16-bit address", 0;
                 if (d & 1) return *range = "branch target is not word aligned", 0;
+                /* checked before the arithmetic: "*-9223372036854775808" must not overflow */
+                if (d < -4 * limit || d > 4 * limit) return *range = "branch target out of range", 0;
                 d = (d - 2) / 2;
                 if (d < -limit || d >= limit) return *range = "branch target out of range", 0;
                 w |= (uint32_t)d & (uint32_t)(2 * limit - 1);

@@ -298,7 +298,8 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
             } else {
                 r = xt_value(ctx, tok, &v, &unres);
                 if (r < 0) return -1;
-                if (r && unres) r = 0; /* a shift count must be known */
+                /* a count that is not known yet (a symbol defined later) is checked in the final pass */
+                if (r && unres) s->unresolved = true, v = 0;
                 if (r) {
                     if (kind == CDISASM_TIC54X_OPK_SHFT) r = v >= 0 && v <= 15 ? xt_write(form, s, 0xFu, (uint32_t)v) : 0;
                     else if (kind == CDISASM_TIC54X_OPK_SHIFT) r = v >= -16 && v <= 15 ? xt_write(form, s, 0x1Fu, (uint32_t)v & 0x1Fu) : 0;
@@ -404,7 +405,9 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
                 if (xt_ieq(tok, cc[c])) break;
             if (c == 4u) {
                 if ((r = xt_value(ctx, tok, &v, &unres)) < 0) return r;
-                if (!r || unres || v < 0 || v > 3) return 0;
+                if (!r) return 0;
+                if (unres) s->unresolved = true, v = 0;
+                else if (v < 0 || v > 3) return 0;
                 c = (uint32_t)v;
             }
             if (!xt_write(form, s, 0x300u, c << 8)) return 0;
@@ -431,7 +434,9 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
             if (bit == 16u) {
                 if (st == 2u) return 0;
                 if ((r = xt_value(ctx, bit_text, &v, &unres)) < 0) return r;
-                if (!r || unres || v < 0 || v > 15) return 0;
+                if (!r) return 0;
+                if (unres) s->unresolved = true, v = 0;
+                else if (v < 0 || v > 15) return 0;
                 bit = (uint32_t)v;
             }
             if (!xt_write(form, s, 0x20Fu, st << 9 | bit)) return 0;
@@ -467,8 +472,9 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
             strcpy(num, tok + (hash ? 1 : 0));
             if ((r = xt_value(ctx, xc_trim(num), &v, &unres)) <= 0) return r;
             if (unres) {
-                if (kind != CDISASM_TIC54X_OPK_LKS && kind != CDISASM_TIC54X_OPK_LKU) return 0; /* fields in the opcode word must be known */
+                /* not known yet (a symbol defined later): any value the field takes; the final pass checks the real one */
                 s->unresolved = true;
+                v = kind == CDISASM_TIC54X_OPK_S16 ? 16 : (kind == CDISASM_TIC54X_OPK_IDLEK || kind == CDISASM_TIC54X_OPK_XCN) ? 1 : 0;
             }
             switch (kind) {
                 case CDISASM_TIC54X_OPK_K8:

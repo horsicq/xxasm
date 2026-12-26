@@ -176,6 +176,15 @@ static int xk_value(xc_context *ctx, const char *text, int64_t *value, int *unre
     return 1;
 }
 
+/* A number or address of the 32-bit machine: -2^31 ... 2^32 - 1. Larger values
+ * are an error and never wrap into range. */
+static int xk_fits32(xc_context *ctx, int64_t value)
+{
+    if (value >= -INT64_C(0x80000000) && value <= INT64_C(0xFFFFFFFF)) return 1;
+    xc_error(ctx, "C-SKY operand does not fit in 32 bits");
+    return 0;
+}
+
 static uint64_t xk_pc_part(const cdisasm_csky_spec *spec, uint64_t pc)
 {
     if (spec->flags & CDISASM_CSKY_SPEC_PC) return pc;
@@ -285,7 +294,7 @@ static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture
                 break;
             case CDISASM_CSKY_OPK_DEC:
             case CDISASM_CSKY_OPK_HEX:
-                if (!xk_value(ctx, text, &op->value, unresolved)) return -1;
+                if (!xk_value(ctx, text, &op->value, unresolved) || !xk_fits32(ctx, op->value)) return -1;
                 if (!(spec->flags & CDISASM_CSKY_SPEC_PCREL)) op->value = (int64_t)(int32_t)(uint32_t)op->value;
                 else op->value = (int64_t)(uint32_t)op->value;
                 break;
@@ -299,10 +308,10 @@ static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture
                 }
                 text[len - 1] = 0;
                 if (xk_same_char(text[1], 'p') && xk_same_char(text[2], 'c') && text[3] == ',') {
-                    if (!xk_value(ctx, text + 4, &op->value, unresolved)) return -1;
+                    if (!xk_value(ctx, text + 4, &op->value, unresolved) || !xk_fits32(ctx, op->value)) return -1;
                     op->has_offset = 1;
                 } else {
-                    if (!xk_value(ctx, text + 1, &op->value, unresolved)) return -1;
+                    if (!xk_value(ctx, text + 1, &op->value, unresolved) || !xk_fits32(ctx, op->value)) return -1;
                     op->value = (int64_t)(uint32_t)op->value;
                 }
                 break;
@@ -311,6 +320,7 @@ static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture
                 char *end = NULL;
                 op->real = strtod(text, &end);
                 if (end == text || *end) return 0;
+                if (!(op->real >= -1e9 && op->real <= 1e9)) return 0; /* also NaN and infinity */
                 op->is_float = 1;
                 break;
             }
@@ -372,7 +382,7 @@ static int xk_try(xc_context *ctx, uint32_t form_id, const xk_operand *ops, uint
             if (spec->kind == CDISASM_CSKY_OPK_FMANT) {
                 double a = op->real < 0 ? -op->real : op->real, scaled = a;
                 for (k = 0; k < exponent; ++k) scaled *= 2.0;
-                if (scaled > 1e9) {
+                if (!(scaled <= 1e9)) {
                     ok = 0;
                     break;
                 }

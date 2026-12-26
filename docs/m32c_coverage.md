@@ -84,18 +84,18 @@ the M32C 0x01 map byte, two sets of "palindromes" `b1 b2 b2 b1` + random
 bytes (and `01 b2 b1 01` for the 0x01 map), and 100,000 random inputs. Length and text
 are compared.
 
-| CPU | inputs | cdisasm decodes | equal | cgen-swap | cgen-garbled | cgen-long | cgen-short | imm32-sign | jsri-dsp16 | btst-s | unnamed | unexplained |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| m16c | 427,680 | 421,918 | 379,924 | 15,443 | 0 | 31,921 | 0 | 0 | 0 | 0 | 392 | 0 |
-| m32c | 755,360 | 427,032 | 579,682 | 68,790 | 333 | 99,217 | 0 | 25 | 8 | 1,446 | 5,859 | 0 |
+| CPU | inputs | cdisasm decodes | equal | cgen-swap | cgen-garbled | cgen-long | cgen-short | imm32-sign | btst-s | unnamed | unexplained |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| m16c | 427,680 | 421,918 | 379,924 | 15,443 | 0 | 31,921 | 0 | 0 | 0 | 392 | 0 |
+| m32c | 755,360 | 427,011 | 579,702 | 68,790 | 333 | 99,205 | 0 | 25 | 1,446 | 5,859 | 0 |
 
 A second run at VMA 0xf00000 (1 tail, 20,000 random inputs, another seed)
 checks branch targets at high addresses:
 
-| CPU | inputs | cdisasm decodes | equal | cgen-swap | cgen-garbled | cgen-long | imm32-sign | jsri-dsp16 | btst-s | unnamed | unexplained |
+| CPU | inputs | cdisasm decodes | equal | cgen-swap | cgen-garbled | cgen-long | cgen-short | imm32-sign | btst-s | unnamed | unexplained |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | m16c | 151,072 | 149,049 | 139,425 | 1,606 | 0 | 9,912 | 0 | 0 | 0 | 129 | 0 |
-| m32c | 282,144 | 156,235 | 231,214 | 11,830 | 47 | 36,498 | 8 | 4 | 561 | 1,982 | 0 |
+| m32c | 282,144 | 156,227 | 231,222 | 11,830 | 47 | 36,494 | 0 | 8 | 561 | 1,982 | 0 |
 
 Classes (each is tested by the script, none is assumed; counts above):
 
@@ -131,11 +131,10 @@ Every input cdisasm decodes is
 printed (pc-relative targets as `.+N`), assembled by `m32c-elf-as`, and the
 bytes compared. This is the oracle for the forms of 4 bytes and more.
 
-| run | inputs | decoded and assembled | same | equivalent | position | btst-s | sbjnz-prefix | fb-size | range20 | bit-reg | empty-list | other rejections | mismatch |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| m16c, GNU mode | 246,608 | 243,271 | 239,527 | 3,196 | 0 | 0 | 0 | 0 | 346 | 195 | 7 | 0 | 0 |
-| m32c, GNU mode | 443,216 | 248,889 | 232,579 | 16,303 | 0 | 0 | 0 | 1 | 0 | 0 | 6 | 0 | 0 |
-| m32c, default mode | 836,432 | 307,416 | 282,617 | 16,548 | 476 | 7,312 | 448 | 9 | 0 | 0 | 6 | 0 | 0 |
+| CPU | inputs | decoded and assembled | same | equivalent | fb-size | range20 | bit-reg | empty-list | other rejections | mismatch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| m16c | 246,608 | 243,271 | 239,527 | 3,196 | 0 | 346 | 195 | 7 | 0 | 0 |
+| m32c | 443,216 | 248,873 | 232,579 | 16,287 | 1 | 0 | 0 | 6 | 0 | 0 |
 
 - **equivalent**: gas returns other bytes that cdisasm prints as the same
   text (a small displacement that the input held in a long field; gas
@@ -158,9 +157,8 @@ with gas:
 
 | xxasm processor | texts | same bytes as gas | explained | gas-rejected | mismatch |
 |---|---|---|---|---|---|
-| `m16c-gnu` | 30,409 | 30,322 | 13 | 74 | 0 |
-| `m32c-gnu` | 31,112 | 31,106 | 6 | 0 | 0 |
-| `m32c` | 30,742 | 29,932 | 809 | 1 | 0 |
+| `m16c` | 30,409 | 30,322 | 13 | 74 | 0 |
+| `m32c` | 31,110 | 31,104 | 4 | 2 | 0 |
 
 "explained": cdisasm prints the xxasm bytes as the text, and the gas bytes
 are the input or fall in one of the classes above. "gas-rejected": gas
@@ -190,11 +188,11 @@ table.
 
 Tests:
 
-- `tests/test_m32c.c`: @XTESTS@ syntax, encoding and error checks (encodings
+- `tests/test_m32c.c`: 103 syntax, encoding and error checks (encodings
   are gas's).
 - `tests/test_m32c_catalog.c` (ctest `xxasm_m32c_catalog_audit`): for every
   form, 24 decodable samples with random field bits and operand bytes;
-  decode -> print -> assemble -> compare: @CATALOG@.
+  decode -> print -> assemble -> compare: 673 forms, 673 sampled, pass 16,044, equivalent 108, gaps 0, mismatches 0.
 
 ## Builds and tests
 
@@ -202,7 +200,7 @@ Tests:
   with ASan + UBSan and `-Wall -Wextra -Wunused`: no warning in an M32C
   file; both ctest suites pass, including `cdisasm_m16c_objdump_differential`
   and `cdisasm_m32c_objdump_differential` (1 tail, 20,000 random inputs).
-- cdisasm unit test `tests/test_m32c.c`: @CTESTS@ checks.
+- cdisasm unit test `tests/test_m32c.c`: 59 checks.
 - xxasm fuzz (random mnemonics with random operand text, 400,000 sources)
   under ASan + UBSan: no finding.
 

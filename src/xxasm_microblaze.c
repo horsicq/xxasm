@@ -177,15 +177,23 @@ static int xb_try(xc_context *ctx, uint32_t id, char **operands, size_t count, u
                         if (!xb_literal(p)) {
                             /* an address: PC-relative branches take the distance */
                             if ((form->form_flags & CDISASM_MICROBLAZE_FORM_BRANCH) &&
-                                !(form->form_flags & (CDISASM_MICROBLAZE_FORM_ABSOLUTE | CDISASM_MICROBLAZE_FORM_INDIRECT)))
+                                !(form->form_flags & (CDISASM_MICROBLAZE_FORM_ABSOLUTE | CDISASM_MICROBLAZE_FORM_INDIRECT))) {
+                                /* The address space is 32 bits wide and wraps. A target is either a
+                                 * 32-bit address or within 16 bits of this instruction (code placed
+                                 * above 4 GiB); any other target would lose its high bits. */
+                                int64_t distance = (int64_t)((uint64_t)v - pc);
+                                if ((v < -(INT64_C(1) << 31) || v > INT64_C(0xFFFFFFFF)) && (distance < -32768 || distance > 32767))
+                                    return xc_error(ctx, "MicroBlaze: the branch target is not a 32-bit address") - 1;
                                 v = (int64_t)(int32_t)((uint32_t)v - (uint32_t)pc);
-                            else if (v > INT64_C(0x7FFFFFFF) && v <= INT64_C(0xFFFFFFFF))
+                            } else if (v > INT64_C(0x7FFFFFFF) && v <= INT64_C(0xFFFFFFFF))
                                 v = (int64_t)(int32_t)(uint32_t)v;
                             if (v < -32768 || v > 32767)
                                 return xc_error(ctx, "MicroBlaze: the value does not fit 16 bits; write the high half as an imm statement") - 1;
                         } else {
-                            /* a 32-bit value, as gas takes it: 0xffffffff is -1 and needs no prefix */
-                            if (v < -(INT64_C(1) << 31) || v > INT64_C(0xFFFFFFFF)) return 0;
+                            /* a 32-bit value, as gas takes it: 0xffffffff is -1 and needs no prefix.
+                             * Only a number written with a minus sign is negative: 0xffffffff80000000
+                             * is above 32 bits, not -2147483648. */
+                            if (*p == '-' ? v > 0 || v < -(INT64_C(1) << 31) : v < 0 || v > INT64_C(0xFFFFFFFF)) return 0;
                             v = (int64_t)(int32_t)(uint32_t)v;
                         }
                         if (xb_literal(p) && (v < -32768 || v > 32767)) {

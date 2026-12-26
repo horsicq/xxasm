@@ -3,7 +3,7 @@
 
 cdisasm decodes and `src/xxasm_tic6x.c` assembles the TI TMS320C6000 DSP
 family (C62x, C64x, C64x+, C67x, C67x+, C674x) from one form table,
-`cdisasm/tools/data/tic6x/tic6x_forms.txt`: 566 forms, 213 mnemonics; 354
+`cdisasm/tools/data/tic6x/tic6x_forms.txt`: 568 forms, 213 mnemonics; 356
 32-bit forms (212 mnemonics) and 212 compact 16-bit forms (56 mnemonics),
 plus 29 control registers for MVC (`tic6x_ctrl.txt`). xxasm has no table of
 its own: each operand is parsed by its kind and written into the form's
@@ -19,12 +19,12 @@ black box (`objdump -m tic6x`, `tic6x-elf-as`); see
 
 | xxasm name | CPU id | cdisasm constant | Forms (gas `-march`) |
 |---|---|---|---|
-| `c62x` | 0x002A0000 | `CDISASM_TIC6X_CPU_C62X` | 157 |
-| `c64x` | 0x002A0001 | `CDISASM_TIC6X_CPU_C64X` | 259 |
-| `c64x+`, `c64xp` | 0x002A0002 | `CDISASM_TIC6X_CPU_C64XP` | 312 + 212 compact |
-| `c67x` | 0x002A0003 | `CDISASM_TIC6X_CPU_C67X` | 196 |
-| `c67x+`, `c67xp` | 0x002A0004 | `CDISASM_TIC6X_CPU_C67XP` | 202 |
-| `c674x`, `tic6x` | 0x002A0005 | `CDISASM_TIC6X_CPU_C674X` | 354 + 212 compact (every form) |
+| `c62x` | 0x002A0000 | `CDISASM_TIC6X_CPU_C62X` | 159 |
+| `c64x` | 0x002A0001 | `CDISASM_TIC6X_CPU_C64X` | 261 |
+| `c64x+`, `c64xp` | 0x002A0002 | `CDISASM_TIC6X_CPU_C64XP` | 314 + 212 compact |
+| `c67x` | 0x002A0003 | `CDISASM_TIC6X_CPU_C67X` | 198 |
+| `c67x+`, `c67xp` | 0x002A0004 | `CDISASM_TIC6X_CPU_C67XP` | 204 |
+| `c674x`, `tic6x` | 0x002A0005 | `CDISASM_TIC6X_CPU_C674X` | 356 + 212 compact (every form) |
 
 Each name with `be` appended (`c674xbe`, `tic6xbe`, `c64x+be`, ...) is the
 big-endian processor (mode 1; cdisasm `CDISASM_TIC6X_MODE_BIG`); data (`dw`,
@@ -111,9 +111,16 @@ header has PROT set, is accepted there. A cdisasm listing with `.fphead
 VALUE` added before each packet with a header assembles back.
 
 Big-endian: the instruction at the lower address is the low half of the
-big-endian word, so the first compact instruction of a word is held back and
-emitted with the second; a label between the two has the address of the
-first.
+big-endian word, which is stored last. The first compact instruction of a
+word reserves the word's first two bytes and the second one writes both
+halves, so a label between the two has the address of the second (word + 2),
+as in a little-endian packet. The two instructions must follow each other
+directly (data or a directive that emits bytes between them is an error), and
+a big-endian pair starts at a multiple of 4.
+
+Numbers: an immediate, branch target or SPKERNEL operand outside
+-2^31 ... 2^32 - 1 is an error (it never wraps into range; gas truncates
+`mvk .S1 0x100000005,a1` to `mvk .S1 5,a1` without a message).
 
 ## Limits
 

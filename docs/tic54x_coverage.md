@@ -121,9 +121,10 @@ Against gas (`tic54x-coff-as`):
 ## Limits
 
 - Labels count bytes (see Address units).
-- Shift counts and fields inside the opcode word must be known when the
-  statement is assembled (no forward references); 16-bit constants and
-  addresses may be forward references.
+- Every numeric operand may be a forward reference (a symbol defined
+  further down): while it is unknown the layout passes take any form whose
+  field could hold it, and the form (and so the size) is chosen again once
+  the value is known; the final pass checks the range.
 - No TI assembler directives or built-in symbols (`.mmregs` names beyond
   the registers objdump prints, `$`-functions, `.asg`).
 - One text can have several encodings (a condition code with unused bits,

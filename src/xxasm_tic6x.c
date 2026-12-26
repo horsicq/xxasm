@@ -36,9 +36,11 @@
  * The p-bit of a compact instruction is in the header: a "||" after one is
  * checked against it, not set. " || nop 5", which objdump appends to every
  * instruction of a packet whose header has PROT set, is accepted there.
- * In a big-endian packet the first compact instruction of a word is held
- * back and emitted with the second (the lower address is the low half of
- * the big-endian word).
+ * In a big-endian packet the lower address is the low half of the
+ * big-endian word, which is stored last: the first compact instruction of a
+ * word reserves the word's first two bytes (so that a label before the
+ * second one gets its address, word + 2) and the second one writes both
+ * halves. The two must follow each other directly.
  *
  * "spkernel fstg,fcyc" is encoded for the iteration interval of the SPLOOP,
  * SPLOOPD or SPLOOPW assembled before it.
@@ -103,6 +105,13 @@ static int xt_number(xc_context *ctx, const char *text, int64_t *value)
     if (!xc_eval(ctx, text, &v)) return 0;
     *value = (int64_t)v;
     return 1;
+}
+
+/* An immediate or address of the 32-bit machine: -2^31 ... 2^32 - 1; larger
+ * values never wrap into range. */
+static int xt_number32(xc_context *ctx, const char *text, int64_t *value)
+{
+    return xt_number(ctx, text, value) && *value >= -INT64_C(0x80000000) && *value <= INT64_C(0xFFFFFFFF);
 }
 
 static int xt_control(const char *text, uint32_t *index)
@@ -214,11 +223,11 @@ static int xt_expect_operand(xc_context *ctx, const cdisasm_tic6x_operand_desc *
         case CDISASM_TIC6X_OPK_FSTG:
         case CDISASM_TIC6X_OPK_FCYC:
             e->op.type = CDISASM_TIC6X_OP_IMM;
-            return xt_number(ctx, text, &e->op.value);
+            return xt_number32(ctx, text, &e->op.value);
         case CDISASM_TIC6X_OPK_TARGET:
         case CDISASM_TIC6X_OPK_TARGETH:
             e->op.type = CDISASM_TIC6X_OP_TARGET;
-            if (!xt_number(ctx, text, &e->op.value)) return 0;
+            if (!xt_number32(ctx, text, &e->op.value)) return 0;
             e->op.value &= INT64_C(0xFFFFFFFF);
             return 1;
         case CDISASM_TIC6X_OPK_NAME:
@@ -557,12 +566,13 @@ static int xt_fphead(xc_context *ctx, const char *text, int has_value)
     uint64_t value = 0;
     uint32_t position = (uint32_t)(ctx->pc & 31u);
     if (has_value && !xc_eval(ctx, text, &value)) return 0;
+    if (value > UINT32_C(0xFFFFFFFF)) return xc_error(ctx, "a fetch packet header is a 32-bit value");
     if (ctx->processor != CDISASM_TIC6X_CPU_C64XP && ctx->processor != CDISASM_TIC6X_CPU_C674X)
         return xc_error(ctx, "fetch packet headers need a C64x+ or C674x processor");
     if (ctx->tic6x_half) return xc_error(ctx, "the second compact instruction of the word is missing");
     if (position == 0u) {
         if (!has_value) return xc_error(ctx, ".fphead needs the header value");
-        if (value > UINT32_C(0xFFFFFFFF) || !CDISASM_TIC6X_IS_HEADER((uint32_t)value))
+        if (!CDISASM_TIC6X_IS_HEADER((uint32_t)value))
             return xc_error(ctx, "a fetch packet header has 1110 in bits 31..28");
         ctx->tic6x_header = (uint32_t)value;
         ctx->tic6x_packet = ctx->pc;
@@ -585,6 +595,7 @@ int xc_encode_tic6x(xc_context *ctx, const char *word, const char *text)
     const cdisasm_tic6x_form *forms = cdisasm_tic6x_forms();
     uint32_t id, bits = 0, position = (uint32_t)(ctx->pc & 31u), named = 0, sized = 0, slot_index = 0;
     int parallel = 0, protect = 0, compact = 0, found = 0;
+    char one[2] = "1", zero[2] = "0"; /* operands of the bare "nop" and "spkernel" */
     char *p;
     size_t n;
     ctx->size = 0;
@@ -626,19 +637,21 @@ int xc_encode_tic6x(xc_context *ctx, const char *word, const char *text)
         if (position >= 28u) return xc_error(ctx, "the fetch packet header belongs here (.fphead)");
         compact = (int)((CDISASM_TIC6X_HEADER_LAYOUT(st.header) >> (position / 4u)) & 1u);
     }
-    if (ctx->tic6x_half && !compact) return xc_error(ctx, "the second compact instruction of the word is missing");
+    /* big-endian: the second compact instruction of a word comes right after the first */
+    if (ctx->tic6x_half && (!compact || ctx->tic6x_end != ctx->pc || (ctx->pc & 3u) != 2u))
+        return xc_error(ctx, "the second compact instruction of the word is missing");
+    if (compact && (ctx->mode & 1u) && !ctx->tic6x_half && (ctx->pc & 3u))
+        return xc_error(ctx, "a big-endian pair of compact TMS320C6000 instructions starts at a multiple of 4");
     if (!compact && (ctx->pc & 3u)) return xc_error(ctx, "a 32-bit TMS320C6000 instruction starts at a multiple of 4");
     if (compact && (ctx->pc & 1u)) return xc_error(ctx, "a compact TMS320C6000 instruction starts at an even address");
     if (protect && !(st.header && CDISASM_TIC6X_HEADER_PROT(st.header)))
         return xc_error(ctx, "'|| nop 5' marks an instruction of a fetch packet whose header has PROT set");
     if (!st.operand_count && xc_equal(st.mnemonic, "nop")) {
         /* "nop" is "nop 1" */
-        static char one[] = "1";
         st.operand[st.operand_count++] = one;
     }
     if (!st.operand_count && xc_equal(st.mnemonic, "spkernel")) {
         /* "spkernel" is "spkernel 0,0" */
-        static char zero[] = "0";
         st.operand[st.operand_count++] = zero;
         st.operand[st.operand_count++] = zero;
     }
@@ -663,7 +676,7 @@ int xc_encode_tic6x(xc_context *ctx, const char *word, const char *text)
         }
     }
     /* "||": the previous instruction's p-bit */
-    if (compact) slot_index = position / 2u + (((ctx->mode & 1u) && ctx->tic6x_half) ? 1u : 0u);
+    if (compact) slot_index = position / 2u;
     {
         int adjacent = ctx->tic6x_prev && ctx->tic6x_end == ctx->pc;
         if (parallel) {
@@ -692,19 +705,22 @@ int xc_encode_tic6x(xc_context *ctx, const char *word, const char *text)
     }
     ctx->tic6x_prev = 2;
     ctx->tic6x_prev_p = (uint8_t)((CDISASM_TIC6X_HEADER_PBITS(st.header) >> slot_index) & 1u);
+    ctx->tic6x_end = ctx->pc + 2u;
     if (!(ctx->mode & 1u)) {
         ctx->bytes[ctx->size++] = (uint8_t)bits;
         ctx->bytes[ctx->size++] = (uint8_t)(bits >> 8);
-        ctx->tic6x_end = ctx->pc + 2u;
     } else if (!ctx->tic6x_half) {
-        /* big-endian: the lower address is the low half of the word, stored last */
+        /* big-endian: the lower address is the low half of the word, stored last. The two
+         * bytes reserved here are the high half, which the second instruction fills in. */
         ctx->tic6x_low = (uint16_t)bits;
         ctx->tic6x_half = 1;
-        ctx->tic6x_end = ctx->pc;
+        ctx->bytes[ctx->size++] = 0;
+        ctx->bytes[ctx->size++] = 0;
     } else {
-        xt_word(ctx, bits << 16 | ctx->tic6x_low);
+        if (!xc_tic6x_set_high_half(ctx, (uint16_t)bits)) return 0;
+        ctx->bytes[ctx->size++] = (uint8_t)(ctx->tic6x_low >> 8);
+        ctx->bytes[ctx->size++] = (uint8_t)ctx->tic6x_low;
         ctx->tic6x_half = 0;
-        ctx->tic6x_end = ctx->pc + 4u;
     }
     return 1;
 }
