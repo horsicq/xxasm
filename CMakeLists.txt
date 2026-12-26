@@ -1310,6 +1310,10 @@ if(XXASM_BUILD_TESTS)
     add_executable(xxasm_arch_selection_tests tests/test_arch_selection.c)
     target_link_libraries(xxasm_arch_selection_tests PRIVATE xxasm::xxasm)
     add_test(NAME xxasm_arch_selection_tests COMMAND xxasm_arch_selection_tests)
+    add_executable(xxasm_core_tests tests/test_core.c)
+    target_compile_features(xxasm_core_tests PRIVATE c_std_11)
+    target_link_libraries(xxasm_core_tests PRIVATE xxasm::xxasm)
+    add_test(NAME xxasm_core_tests COMMAND xxasm_core_tests)
     if(XXASM_ENABLE_X86 OR XXASM_ENABLE_ARM)
         add_executable(xxasm_tests
             tests/test_xxasm.c

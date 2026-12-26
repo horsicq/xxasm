@@ -17,6 +17,15 @@ typedef struct xc_symbol {
     uint64_t value;
     bool known;
     size_t local_line; /* SPU numeric label definition; zero for named symbols. */
+    size_t length;     /* strlen(name). */
+    uint64_t hash;     /* xc_symbol_hash(name, length). */
+    size_t next;       /* Next symbol of the same name in definition order, or SIZE_MAX. */
+    size_t last;       /* First symbol of a name only: the last symbol of that name. */
+    bool named;        /* First symbol of a name only: one of them is not a numeric label. */
+    size_t scan;       /* First numeric label of a number only: the last one at or before */
+    size_t scan_line;  /* ... this source line (SIZE_MAX: none), see xc_expr_atom. */
+    bool bound;        /* A parsed source line defines this symbol ... */
+    bool equ;          /* ... as an `equ` constant (else as a label). */
 } xc_symbol;
 
 
@@ -24,8 +33,12 @@ typedef struct xc_symbol {
 typedef struct xc_program {
     xc_line *lines;
     size_t count;
+    size_t line_capacity;
     xc_symbol *symbols;
     size_t symbol_count;
+    size_t symbol_capacity;
+    size_t *symbol_index; /* Open-addressing hash of names: index + 1 of the first symbol of a name, 0 = free. */
+    size_t symbol_slots;  /* Power of two, at least twice the number of distinct names. */
     xxasm_options options;
     uint8_t *output;
     size_t capacity;
@@ -301,6 +314,57 @@ static int xc_escape(xc_context *ctx, const char **cursor, uint8_t *value)
 
 static int xc_expr_binary(xc_expr *expr, int minimum, uint64_t *value);
 
+/* Symbol names are case-sensitive; FNV-1a over the bytes. */
+static uint64_t xc_symbol_hash(const char *name, size_t length)
+{
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    size_t index;
+    for (index = 0; index < length; ++index) hash = (hash ^ (unsigned char)name[index]) * UINT64_C(0x100000001b3);
+    return hash;
+}
+
+/* The first symbol (in definition order) of this exact name, or SIZE_MAX.
+ * Later symbols of the same name (SPU numeric labels) follow through `next`. */
+static size_t xc_symbol_find(const xc_program *program, const char *name, size_t length)
+{
+    uint64_t hash;
+    size_t slot;
+    if (!program->symbol_slots) return SIZE_MAX;
+    hash = xc_symbol_hash(name, length);
+    for (slot = (size_t)hash & (program->symbol_slots - 1);; slot = (slot + 1) & (program->symbol_slots - 1)) {
+        size_t entry = program->symbol_index[slot];
+        const xc_symbol *symbol;
+        if (!entry) return SIZE_MAX;
+        symbol = &program->symbols[entry - 1];
+        if (symbol->hash == hash && symbol->length == length && !memcmp(symbol->name, name, length)) return entry - 1;
+    }
+}
+
+/* Leading-zero integer literals ("0777", "-0953") follow the reference
+ * assembler of the processor family. GNU as and LLVM read them as octal (an 8
+ * or 9 is an error) for every family listed here. All other families keep
+ * decimal: x86 (NASM syntax), the Motorola/MOS/Zilog 8-bit families, the
+ * targets whose GNU assembler reads suffixed numbers and plain decimal (RL78,
+ * RX, TMS320C3x/C4x, TMS320C54x, Z80), families without a checked reference,
+ * and all bytecode formats. Explicit forms (0x, 0o, 0b, ...h, ...b) are the
+ * same for every processor. */
+static bool xc_leading_zero_octal(const xc_context *ctx)
+{
+    switch (CDISASM_CPU_GROUP_OF(ctx->processor)) {
+        case CDISASM_CPU_GROUP_ARM: case CDISASM_CPU_GROUP_MIPS: case CDISASM_CPU_GROUP_M68K: case CDISASM_CPU_GROUP_PPC:
+        case CDISASM_CPU_GROUP_SPU: case CDISASM_CPU_GROUP_IA64: case CDISASM_CPU_GROUP_XGATE: case CDISASM_CPU_GROUP_TIC6X:
+        case CDISASM_CPU_GROUP_S12Z: case CDISASM_CPU_GROUP_OR1K: case CDISASM_CPU_GROUP_MICROBLAZE: case CDISASM_CPU_GROUP_M32C:
+        case CDISASM_CPU_GROUP_CSKY: case CDISASM_CPU_GROUP_ARC: case CDISASM_CPU_GROUP_Z8000: case CDISASM_CPU_GROUP_XTENSA:
+        case CDISASM_CPU_GROUP_VE: case CDISASM_CPU_GROUP_VAX: case CDISASM_CPU_GROUP_V850: case CDISASM_CPU_GROUP_SPARC:
+        case CDISASM_CPU_GROUP_SH: case CDISASM_CPU_GROUP_PDP11: case CDISASM_CPU_GROUP_MSP430: case CDISASM_CPU_GROUP_M32R:
+        case CDISASM_CPU_GROUP_LANAI: case CDISASM_CPU_GROUP_HPPA: case CDISASM_CPU_GROUP_HEXAGON: case CDISASM_CPU_GROUP_H8300:
+        case CDISASM_CPU_GROUP_CRIS: case CDISASM_CPU_GROUP_AVR: case CDISASM_CPU_GROUP_AMDGPU: case CDISASM_CPU_GROUP_ALPHA:
+        case CDISASM_CPU_GROUP_LOONGARCH: case CDISASM_CPU_GROUP_S390X: case CDISASM_CPU_GROUP_RISCV:
+            return true;
+        default: return false;
+    }
+}
+
 static int xc_expr_atom(xc_expr *expr, uint64_t *value)
 {
     const char *start, *end;
@@ -376,10 +440,28 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
             size_t index, selected = SIZE_MAX, distance = SIZE_MAX;
             while (digit < end - 1 && isdigit((unsigned char)*digit)) ++digit;
             if (digit == end - 1) {
-                for (index = 0; index < program->symbol_count; ++index) {
+                size_t first = xc_symbol_find(program, start, (size_t)(digit - start));
+                if (first != SIZE_MAX && !program->symbols[first].named) {
+                    /* Only numeric labels have this name, and they are in line
+                     * order: the nearest one at or before this line (`b`) and
+                     * the nearest one after it (`f`) are neighbours. The scan
+                     * position is kept, since lines are evaluated in order. */
+                    xc_symbol *head = &program->symbols[first];
+                    size_t next;
+                    if (expr->ctx->line < head->scan_line) head->scan = SIZE_MAX;
+                    next = head->scan == SIZE_MAX ? first : program->symbols[head->scan].next;
+                    while (next != SIZE_MAX && program->symbols[next].local_line <= expr->ctx->line) {
+                        head->scan = next;
+                        next = program->symbols[next].next;
+                    }
+                    head->scan_line = expr->ctx->line;
+                    selected = end[-1] == 'b' ? head->scan : next;
+                    first = SIZE_MAX;
+                }
+                for (index = first; index != SIZE_MAX; index = program->symbols[index].next) {
                     xc_symbol *symbol = &program->symbols[index];
                     size_t line = symbol->local_line, delta;
-                    if (!line || strlen(symbol->name) != (size_t)(digit - start) || memcmp(symbol->name, start, (size_t)(digit - start))) continue;
+                    if (!line) continue;
                     if (end[-1] == 'b') {
                         if (line > expr->ctx->line) continue;
                         delta = expr->ctx->line - line;
@@ -430,6 +512,16 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
             }
         }
         if (start == end) return xc_error(expr->ctx, "empty number");
+        /* No radix prefix or suffix: a leading zero selects octal where the
+         * family's reference assembler reads it so (xc_leading_zero_octal). */
+        if (base == 10 && end > start + 1 && start[0] == '0' && xc_leading_zero_octal(expr->ctx)) {
+            const char *digit = start;
+            for (; digit < end; ++digit)
+                if (*digit == '8' || *digit == '9')
+                    return xc_error(expr->ctx, "invalid digit '%c' in octal number '%.*s' (a leading 0 selects octal for this processor)", *digit,
+                                    (int)(end - start), start);
+            base = 8;
+        }
         for (; start < end; ++start) {
             int digit;
             if (*start == '_') continue;
@@ -464,16 +556,15 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
         start = expr->cursor++;
         while (xc_name_char(*expr->cursor)) ++expr->cursor;
         length = (size_t)(expr->cursor - start);
-        for (index = 0; index < program->symbol_count; ++index) {
+        index = xc_symbol_find(program, start, length);
+        if (index != SIZE_MAX) {
             xc_symbol *symbol = &program->symbols[index];
-            if (strlen(symbol->name) == length && !memcmp(symbol->name, start, length)) {
-                if (!symbol->known) {
-                    expr->ctx->unresolved = true;
-                    if (expr->ctx->final) return xc_error(expr->ctx, "unresolved symbol '%s'", symbol->name);
-                }
-                *value = symbol->known ? symbol->value : 0;
-                goto postfix;
+            if (!symbol->known) {
+                expr->ctx->unresolved = true;
+                if (expr->ctx->final) return xc_error(expr->ctx, "unresolved symbol '%s'", symbol->name);
             }
+            *value = symbol->known ? symbol->value : 0;
+            goto postfix;
         }
         expr->ctx->unresolved = true;
         if (expr->ctx->final) return xc_error(expr->ctx, "undefined symbol '%.*s'", (int)length, start);
@@ -517,6 +608,14 @@ static int xc_operator(const char *cursor, int *length)
     return 0;
 }
 
+/* Every operator works on uint64_t, so no operand can cause undefined
+ * behaviour: unary - and binary + - * wrap modulo 2^64; ~ & ^ | are bitwise;
+ * << and >> are logical and reject a count of 64 or more (which a negative
+ * count is); / and % are unsigned and reject a zero divisor. The one pair
+ * whose signed reading overflows, 0x8000000000000000 (INT64_MIN) divided by
+ * 0xFFFFFFFFFFFFFFFF (-1), is rejected for both / and % instead of yielding
+ * the unsigned quotient 0 or remainder INT64_MIN. While a symbol is still
+ * unresolved in a layout pass these errors are deferred (the value is 0). */
 static int xc_expr_binary(xc_expr *expr, int minimum, uint64_t *value)
 {
     if (!xc_expr_atom(expr, value)) return 0;
@@ -557,6 +656,13 @@ static int xc_expr_binary(xc_expr *expr, int minimum, uint64_t *value)
                     }
                     return xc_error(expr->ctx, "division by zero");
                 }
+                if (*value == (UINT64_C(1) << 63) && right == UINT64_MAX) {
+                    if (!expr->ctx->final && expr->ctx->unresolved) {
+                        *value = 0;
+                        break;
+                    }
+                    return xc_error(expr->ctx, "division overflow (INT64_MIN %c -1)", op);
+                }
                 *value = op == '/' ? *value / right : *value % right;
                 break;
             default: return 0;
@@ -582,19 +688,61 @@ int xc_eval(xc_context *ctx, const char *text, uint64_t *value)
     return ctx->evaluate(ctx, text, value);
 }
 
-static int xc_add_symbol(xc_context *ctx, xc_program *program, const char *name, size_t *index)
+/* Appends a symbol (definition order is kept) in amortised constant time.
+ * local_line is the source line of an SPU numeric label, 0 for a named symbol.
+ * A name may be defined once; numeric labels may repeat, but not a name that a
+ * named symbol already has. */
+static int xc_add_symbol(xc_context *ctx, xc_program *program, const char *name, size_t local_line, size_t *index)
 {
-    xc_symbol *symbols;
-    size_t i;
-    for (i = 0; i < program->symbol_count; ++i)
-        if (!program->symbols[i].local_line && !strcmp(program->symbols[i].name, name)) return xc_error(ctx, "duplicate symbol '%s'", name);
-    symbols = (xc_symbol *)xx_mem_realloc(program->symbols, (program->symbol_count + 1) * sizeof(*symbols));
-    if (!symbols) return xc_error(ctx, "out of memory");
-    program->symbols = symbols;
+    size_t length = strlen(name);
+    size_t first = xc_symbol_find(program, name, length);
+    xc_symbol *symbol;
+    if (first != SIZE_MAX && program->symbols[first].named) return xc_error(ctx, "duplicate symbol '%s'", name);
+    if (program->symbol_count == program->symbol_capacity) {
+        size_t capacity = program->symbol_capacity ? program->symbol_capacity * 2 : 64;
+        xc_symbol *symbols = capacity > SIZE_MAX / sizeof(*symbols) ? NULL : (xc_symbol *)xx_mem_realloc(program->symbols, capacity * sizeof(*symbols));
+        if (!symbols) return xc_error(ctx, "out of memory");
+        program->symbols = symbols;
+        program->symbol_capacity = capacity;
+    }
+    if (first == SIZE_MAX && program->symbol_count >= program->symbol_slots / 2) {
+        /* Keep the name index at most half full; only first symbols are in it. */
+        size_t slots = program->symbol_slots ? program->symbol_slots * 2 : 128, slot, old;
+        size_t *table = slots > SIZE_MAX / sizeof(*table) ? NULL : (size_t *)xx_mem_alloc(slots * sizeof(*table));
+        if (!table) return xc_error(ctx, "out of memory");
+        memset(table, 0, slots * sizeof(*table));
+        for (old = 0; old < program->symbol_slots; ++old) {
+            size_t entry = program->symbol_index[old];
+            if (!entry) continue;
+            for (slot = (size_t)program->symbols[entry - 1].hash & (slots - 1); table[slot]; slot = (slot + 1) & (slots - 1)) {}
+            table[slot] = entry;
+        }
+        xx_mem_free(program->symbol_index);
+        program->symbol_index = table;
+        program->symbol_slots = slots;
+    }
+    symbol = &program->symbols[program->symbol_count];
+    memset(symbol, 0, sizeof(*symbol));
+    symbol->name = xc_copy_n(name, length);
+    if (!symbol->name) return xc_error(ctx, "out of memory");
+    symbol->length = length;
+    symbol->hash = xc_symbol_hash(name, length);
+    symbol->local_line = local_line;
+    symbol->next = SIZE_MAX;
+    symbol->scan = SIZE_MAX;
+    symbol->last = program->symbol_count;
+    symbol->named = !local_line;
+    if (first == SIZE_MAX) {
+        size_t slot = (size_t)symbol->hash & (program->symbol_slots - 1);
+        while (program->symbol_index[slot]) slot = (slot + 1) & (program->symbol_slots - 1);
+        program->symbol_index[slot] = program->symbol_count + 1;
+    } else {
+        program->symbols[program->symbols[first].last].next = program->symbol_count;
+        program->symbols[first].last = program->symbol_count;
+        if (!local_line) program->symbols[first].named = true;
+    }
     *index = program->symbol_count++;
-    memset(&symbols[*index], 0, sizeof(*symbols));
-    symbols[*index].name = xc_copy_n(name, strlen(name));
-    return symbols[*index].name ? 1 : xc_error(ctx, "out of memory");
+    return 1;
 }
 
 static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
@@ -697,11 +845,10 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
             while (isdigit((unsigned char)*name_end)) ++name_end;
             if (*name_end == ':') {
                 *name_end = 0;
-                if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                if (!xc_add_symbol(ctx, program, body, number, &line.symbol)) {
                     xx_mem_free(copy);
                     return 0;
                 }
-                program->symbols[line.symbol].local_line = number;
                 body = xc_trim(name_end + 1);
                 name_end = body;
             }
@@ -723,7 +870,7 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
                     return xc_error(ctx, "only one label is allowed on a source line");
                 }
                 *name_end = 0;
-                if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                if (!xc_add_symbol(ctx, program, body, 0, &line.symbol)) {
                     xx_mem_free(copy);
                     return 0;
                 }
@@ -738,7 +885,7 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
                         return xc_error(ctx, "a symbol definition cannot follow another label on the same source line");
                     }
                     *name_end = 0;
-                    if (!xc_add_symbol(ctx, program, body, &line.symbol)) {
+                    if (!xc_add_symbol(ctx, program, body, 0, &line.symbol)) {
                         xx_mem_free(copy);
                         return 0;
                     }
@@ -751,13 +898,21 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
             line.body = xc_copy_n(body, strlen(body));
             xx_mem_free(copy);
             if (!line.body) return xc_error(ctx, "out of memory");
-            lines = (xc_line *)xx_mem_realloc(program->lines, (program->count + 1) * sizeof(*lines));
-            if (!lines) {
-                xx_mem_free(line.body);
-                return xc_error(ctx, "out of memory");
+            if (program->count == program->line_capacity) {
+                size_t capacity = program->line_capacity ? program->line_capacity * 2 : 256;
+                lines = capacity > SIZE_MAX / sizeof(*lines) ? NULL : (xc_line *)xx_mem_realloc(program->lines, capacity * sizeof(*lines));
+                if (!lines) {
+                    xx_mem_free(line.body);
+                    return xc_error(ctx, "out of memory");
+                }
+                program->lines = lines;
+                program->line_capacity = capacity;
             }
-            program->lines = lines;
-            lines[program->count++] = line;
+            if (line.symbol != SIZE_MAX) {
+                program->symbols[line.symbol].bound = true;
+                program->symbols[line.symbol].equ = line.equ;
+            }
+            program->lines[program->count++] = line;
         } else xx_mem_free(copy);
         if (!end) break;
         if (ia_token) { start = end; }
@@ -3478,22 +3633,16 @@ int xc_symbol_is_label(xc_context *ctx, const char *name);
 int xc_symbol_is_label(xc_context *ctx, const char *name)
 {
     xc_program *program = (xc_program *)ctx->user;
-    size_t index, line;
-    for (index = 0; index < program->symbol_count; ++index) {
-        if (strcmp(program->symbols[index].name, name)) continue;
-        for (line = 0; line < program->count; ++line)
-            if (program->lines[line].symbol == index) return !program->lines[line].equ;
-    }
+    size_t index;
+    for (index = xc_symbol_find(program, name, strlen(name)); index != SIZE_MAX; index = program->symbols[index].next)
+        if (program->symbols[index].bound) return !program->symbols[index].equ;
     return 0;
 }
 
 int xc_symbol_declared(xc_context *ctx, const char *name)
 {
     xc_program *program = (xc_program *)ctx->user;
-    size_t index;
-    for (index = 0; index < program->symbol_count; ++index)
-        if (!strcmp(program->symbols[index].name, name)) return 1;
-    return 0;
+    return xc_symbol_find(program, name, strlen(name)) != SIZE_MAX;
 }
 
 void xc_bind_symbol(xc_context *ctx, size_t index, uint64_t value)
@@ -3637,6 +3786,7 @@ static void xc_program_free(xc_program *program)
     for (index = 0; index < program->symbol_count; ++index) xx_mem_free(program->symbols[index].name);
     xx_mem_free(program->lines);
     xx_mem_free(program->symbols);
+    xx_mem_free(program->symbol_index);
     xx_mem_free(program->output);
 }
 
@@ -3956,9 +4106,7 @@ int xxasm_has_amx(void) { return XXASM_USE_AMX; }
 int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
 {
     xc_program *program = (xc_program *)ctx->user;
-    size_t i;
-    for (i = 0; i < program->symbol_count; ++i)
-        if (!strcmp(program->symbols[i].name, text)) return xc_eval(ctx, text, value);
+    if (xc_symbol_find(program, text, strlen(text)) != SIZE_MAX) return xc_eval(ctx, text, value);
     if (strlen(text) > 4 && tolower((unsigned char)text[0]) == 'l' &&
         tolower((unsigned char)text[1]) == 'o' && tolower((unsigned char)text[2]) == 'c' && text[3] == '_') {
         const char *p = text + 4;
