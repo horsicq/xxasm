@@ -10,8 +10,8 @@ does.
 
 ## Where the table comes from
 
-`cdisasm/tools/data/csky/csky_forms.txt` holds 1,993 decode cells
-(1,146 mnemonics: 195 V1 cells, 129 V2 16-bit cells,
+`cdisasm/tools/data/csky/csky_forms.txt` holds 1,997 decode cells
+(1,146 mnemonics: 199 V1 cells, 129 V2 16-bit cells,
 1,669 V2 32-bit cells). A cell is a mask, a match, the ISA flags that
 enable it, a priority level, the operand text with one `%` per operand and
 the operands as sums of bit fields.
@@ -311,6 +311,9 @@ applied, GCC, Debug, `-fsanitize=address,undefined`, `-Wall -Wextra -Wunused`:
   way under every process locale (a host that called `setlocale(LC_ALL, "")`
   under de_DE or ru_RU included); the locale is never read through
   `localeconv` or changed. Hexadecimal floats are not taken.
+- Flags: V1 `jmp r15` (00cf) is `branch, return` like V2 `rts` (which is the
+  V2 encoding of `jmp r15`); the V1 `jmp` cell is split into five cells for
+  that (r0-r7, r8-r11, r12-r13, r14, r15), the text is unchanged.
 - Flags: the V2 `pop` cells are `branch, return` (pop restores the registers
   and returns through r15); objdump gives no such information, the flags
   are from the instruction set.

@@ -102,6 +102,10 @@ with gas and decodes both results again.
 
 ## Limits
 
+- `$` is xxasm's location counter, not a hexadecimal prefix (`$12` is an
+  error; write `0x12` or `12h`). An operand whose text contains `$`
+  depends on the address and therefore always gets the widest encoding,
+  like any symbolic operand.
 - One CPU, no instruction-set options; no linker relaxation (sizes are
   fixed in the first pass: constants get the shortest form, symbols the
   widest).

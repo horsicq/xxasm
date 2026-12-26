@@ -51,7 +51,10 @@ Text is objdump's: `mov.w:g #1234,0x10[a0]`, `bclr:g 3,-4[fb]`,
 #1,r0l,0x105`; operands joined with "," and no blank; fb and sp
 displacements signed decimal, other displacements and addresses
 hexadecimal; branch targets with "0x" (objdump prints bare hexadecimal and
-`<symbol+offset>`), wrapped at 32 bits.
+`<symbol+offset>`), wrapped at 32 bits. objdump does not reduce a target
+to the address space (at address 0 `fe 80` prints `jmp.b 0xffffff81`, at
+0xffff0 `fe 7f` prints `jmp.b 0x100070`), and cdisasm follows it. `into`
+is flagged as a conditional call (it traps only on overflow).
 
 ### Binutils behaviours kept
 
@@ -178,7 +181,19 @@ table.
   hook in `xxasm.c` keeps `:g` / `:q` / `:s` / `:z` after a mnemonic from
   being read as a label.
 - Branch operands are absolute targets; `$` is the location counter.
-  `adjnz` is accepted for `sbjnz` with the negated immediate.
+  `adjnz` is accepted for `sbjnz` with the negated immediate. A target
+  must be an address of the CPU (0 to 0xfffff for M16C, 0 to 0xffffff for
+  M32C), anything else is an error; the distance is taken modulo the
+  address space (`jmp.b 0x10` at 0xffff0 is `fe 1f`), not modulo 2^32.
+  cdisasm prints such a wrapped branch with objdump's unreduced target
+  (`0x100010`), which xxasm refuses as text.
+- Values that the hardware or gas cannot encode are refused: an M16C
+  20-bit address or displacement above 0xfffff (`lde`, `ste`, `ldctx`,
+  `stctx`, `jsri` dsp:20, `jmp.a`, `jsr.a`; gas refuses them for `lde` /
+  `ste` / `jsri`, xxasm for all), and a bit number above 15 on a register
+  (`bclr:g 16,r0`). cdisasm still decodes bytes that hold such values and
+  prints them in full, as objdump; the catalog audit counts them as
+  "refused" and fails if xxasm assembles one.
 - M32C indirect addressing is written as objdump prints it and gas also
   takes it: `src-indirect`, `dest-indirect` or `src-dest-indirect` on a
   line of its own, then the instruction. `[[a0]]` is refused.
@@ -188,11 +203,11 @@ table.
 
 Tests:
 
-- `tests/test_m32c.c`: 103 syntax, encoding and error checks (encodings
+- `tests/test_m32c.c`: 131 syntax, encoding and error checks (encodings
   are gas's).
 - `tests/test_m32c_catalog.c` (ctest `xxasm_m32c_catalog_audit`): for every
   form, 24 decodable samples with random field bits and operand bytes;
-  decode -> print -> assemble -> compare: 673 forms, 673 sampled, pass 16,044, equivalent 108, gaps 0, mismatches 0.
+  decode -> print -> assemble -> compare: 673 forms, 673 sampled, pass 15,530, equivalent 108, refused 514, gaps 0, mismatches 0.
 
 ## Builds and tests
 
@@ -200,7 +215,7 @@ Tests:
   with ASan + UBSan and `-Wall -Wextra -Wunused`: no warning in an M32C
   file; both ctest suites pass, including `cdisasm_m16c_objdump_differential`
   and `cdisasm_m32c_objdump_differential` (1 tail, 20,000 random inputs).
-- cdisasm unit test `tests/test_m32c.c`: 59 checks.
+- cdisasm unit test `tests/test_m32c.c`: 61 checks.
 - xxasm fuzz (random mnemonics with random operand text, 400,000 sources)
   under ASan + UBSan: no finding.
 
@@ -223,7 +238,18 @@ Tests:
   layouts are confirmed by the gas round trip instead.
 - gas refuses a0 / a1 as the byte source of M32C `exts.b` / `extz`, and
   objdump prints `*unknown*` for them; cdisasm does not decode them.
-- 24-bit fields of 20-bit M16C addresses are printed in full (as objdump).
+- 24-bit fields of 20-bit M16C addresses are printed in full (as objdump);
+  xxasm takes 20 bits only (see xxasm).
+- Label parsing: in M16C / M32C source a name followed by `:g`, `:q`, `:s`
+  or `:z` and then a blank or the end of the line is a mnemonic with its
+  format suffix, never a label. So a label line that holds nothing but
+  one of those letters after the colon (`name:s`) is an error, and
+  `foo:q equ 5` defines a symbol called `foo:q`. Write the label on its
+  own line or put a blank after the colon.
+- Speed: every addressing-mode alternative of every operand is evaluated
+  on a copy of the assembler context (about 9,000 statements in 6 s in an
+  ASan build). Fine for hand-written sources; a cheaper probe would be
+  needed for very large ones.
 - xxasm requires explicit size and format suffixes and does not relax
   branches (`jmp.s` / `jmp.b` / `jmp.w` / `jmp.a` are chosen by the
   mnemonic).

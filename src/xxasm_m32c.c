@@ -127,8 +127,21 @@ static int64_t xm_max(uint32_t size)
     return (INT64_C(1) << (8u * size)) - 1;
 }
 
+/* Highest address: M16C 20 bits, M32C 24 bits. */
+static int64_t xm_space(uint32_t cpu)
+{
+    return cpu ? INT64_C(0xFFFFFF) : INT64_C(0xFFFFF);
+}
+
+/* Highest value of an unsigned displacement / address of `size` bytes: an M16C 3-byte field holds 20 bits
+ * (abs20, dsp:20[a0]; gas refuses more), every other field all its bits. */
+static int64_t xm_field_max(uint32_t cpu, uint32_t size)
+{
+    return !cpu && size == 3u ? xm_space(cpu) : xm_max(size);
+}
+
 /* An operand in addressing mode `probe` (mode, reg, size). */
-static int xm_mode(xc_context *ctx, const cdisasm_m32c_operand *probe, const char *text, xm_enc *e, xm_state *st)
+static int xm_mode(xc_context *ctx, uint32_t cpu, const cdisasm_m32c_operand *probe, const char *text, xm_enc *e, xm_state *st)
 {
     char tmp[XM_TEXT];
     const char *x, *reg = cdisasm_m32c_register_name(probe->reg);
@@ -143,7 +156,7 @@ static int xm_mode(xc_context *ctx, const cdisasm_m32c_operand *probe, const cha
             return xm_iequal(tmp, reg);
         case CDISASM_M32C_AM_DSP_AN:
         case CDISASM_M32C_AM_DSP_SB:
-            if (!reg || !(x = xm_based(text, reg, tmp, sizeof(tmp))) || !xm_range(ctx, x, 0, xm_max(probe->size), &v, st)) return 0;
+            if (!reg || !(x = xm_based(text, reg, tmp, sizeof(tmp))) || !xm_range(ctx, x, 0, xm_field_max(cpu, probe->size), &v, st)) return 0;
             xm_put(e, v, probe->size);
             return 1;
         case CDISASM_M32C_AM_DSP_FB:
@@ -154,7 +167,7 @@ static int xm_mode(xc_context *ctx, const cdisasm_m32c_operand *probe, const cha
             xm_put(e, v, probe->size);
             return 1;
         case CDISASM_M32C_AM_ABS:
-            if (!xm_range(ctx, text, 0, xm_max(probe->size), &v, st)) return 0;
+            if (!xm_range(ctx, text, 0, xm_field_max(cpu, probe->size), &v, st)) return 0;
             xm_put(e, v, probe->size);
             return 1;
         default: return 0;
@@ -188,22 +201,22 @@ static int xm_operand(xc_context *ctx, uint32_t cpu, const cdisasm_m32c_form_ope
         case CDISASM_M32C_OPK_GEN:
             if (alt > 31u || !(fo->arg >> alt & 1u) || !cdisasm_m32c_general_mode(cpu, fo->sub, alt, &probe)) return 0;
             e->field = alt;
-            return xm_mode(ctx, &probe, text, e, st);
+            return xm_mode(ctx, cpu, &probe, text, e, st);
         case CDISASM_M32C_OPK_SHORT:
             if (!(fo->arg >> alt & 1u) || !cdisasm_m32c_short_mode(fo->sub, alt, &probe)) return 0;
             e->field = alt;
-            return xm_mode(ctx, &probe, text, e, st);
+            return xm_mode(ctx, cpu, &probe, text, e, st);
         case CDISASM_M32C_OPK_BIT: {
             const char *comma = strchr(text, ',');
             if (!(fo->arg >> alt & 1u) || !cdisasm_m32c_bit_mode(fo->sub, alt, &probe)) return 0;
             e->field = alt;
-            if (probe.bitstyle == 3) return !comma && xm_mode(ctx, &probe, text, e, st);
-            if (probe.bitstyle == 2) return !comma && xm_mode(ctx, &probe, text, e, st);
+            if (probe.bitstyle == 3) return !comma && xm_mode(ctx, cpu, &probe, text, e, st);
+            if (probe.bitstyle == 2) return !comma && xm_mode(ctx, cpu, &probe, text, e, st);
             if (!comma || (size_t)(comma - text) >= sizeof(tmp)) return 0;
             memcpy(tmp, text, (size_t)(comma - text));
             tmp[comma - text] = 0;
-            if (probe.bitstyle == 1) { /* value,reg */
-                if (!xm_iequal(comma + 1, cdisasm_m32c_register_name(probe.reg)) || !xm_range(ctx, tmp, 0, 255, &v, st)) return 0;
+            if (probe.bitstyle == 1) { /* bit,reg: the registers have 16 bits (gas refuses a bit number above 15) */
+                if (!xm_iequal(comma + 1, cdisasm_m32c_register_name(probe.reg)) || !xm_range(ctx, tmp, 0, 15, &v, st)) return 0;
                 xm_put(e, v, 1);
                 return 1;
             }
@@ -215,7 +228,7 @@ static int xm_operand(xc_context *ctx, uint32_t cpu, const cdisasm_m32c_form_ope
                 if (!xm_range(ctx, tmp, 0, 7, &bit, st)) return 0;
                 memset(&base, 0, sizeof(base));
                 wide.size = 4; /* range checked below */
-                if (!xm_mode(ctx, &wide, comma + 1, &base, &s)) {
+                if (!xm_mode(ctx, cpu, &wide, comma + 1, &base, &s)) {
                     st->undefined |= s.undefined;
                     return 0;
                 }
@@ -289,8 +302,8 @@ static int xm_operand(xc_context *ctx, uint32_t cpu, const cdisasm_m32c_form_ope
             e->size = fo->kind == CDISASM_M32C_OPK_LABEL ? (uint8_t)fo->arg : 0;
             return 1;
         }
-        case CDISASM_M32C_OPK_ALABEL:
-            if (!xm_range(ctx, p, 0, xm_max(fo->arg), &v, st)) return 0;
+        case CDISASM_M32C_OPK_ALABEL: /* a target inside the address space */
+            if (!xm_range(ctx, p, 0, xm_max(fo->arg) < xm_space(cpu) ? xm_max(fo->arg) : xm_space(cpu), &v, st)) return 0;
             xm_put(e, v, fo->arg);
             return 1;
         case CDISASM_M32C_OPK_DSPX:
@@ -302,7 +315,7 @@ static int xm_operand(xc_context *ctx, uint32_t cpu, const cdisasm_m32c_form_ope
                 case CDISASM_M32C_DSPX_ABS16: probe.mode = CDISASM_M32C_AM_ABS, probe.size = 2; break;
                 default: probe.mode = CDISASM_M32C_AM_ABS, probe.size = 3; break;
             }
-            return xm_mode(ctx, &probe, text, e, st);
+            return xm_mode(ctx, cpu, &probe, text, e, st);
         case CDISASM_M32C_OPK_FREG:
             for (i = 0; i < 8u; ++i) {
                 uint32_t reg = cdisasm_m32c_freg(fo->sub, i);
@@ -449,11 +462,13 @@ int xc_encode_m32c(xc_context *ctx, const char *word, const char *text)
                     }
                     if (enc[k].label && !enc[k].unresolved) {
                         const cdisasm_m32c_form_operand *fo = &form->operand[k];
-                        uint64_t base = ctx->pc + start;
+                        /* The target must be an address of the CPU (20 bits M16C, 24 bits M32C); the distance is
+                         * taken modulo the address space, as the program counter wraps there. */
+                        uint64_t base = ctx->pc + start, space = (uint64_t)xm_space(cpu);
                         int64_t d;
-                        if (enc[k].target < -(INT64_C(1) << 31) || enc[k].target > (int64_t)UINT32_MAX) ok = 0;
+                        if (enc[k].target < 0 || enc[k].target > xm_space(cpu)) ok = 0;
                         if (fo->kind == CDISASM_M32C_OPK_FLABEL) {
-                            d = (int64_t)(int32_t)(uint32_t)((uint64_t)enc[k].target - base - fo->arg);
+                            d = (int64_t)(((uint64_t)enc[k].target - base - fo->arg) & space);
                             if (d < 0 || d >= (INT64_C(1) << (fo->width + fo->width2))) ok = 0;
                             else {
                                 /* the field is in the opcode bytes already written */
@@ -462,7 +477,8 @@ int xc_encode_m32c(xc_context *ctx, const char *word, const char *text)
                             }
                         } else {
                             base += fo->sub ? fo->sub - 1u : length - start;
-                            d = (int64_t)(int32_t)(uint32_t)((uint64_t)enc[k].target - base);
+                            d = (int64_t)(((uint64_t)enc[k].target - base) & space);
+                            if ((uint64_t)d > space >> 1) d -= (int64_t)space + 1;
                             if (d < -(INT64_C(1) << (8u * fo->arg - 1u)) || d >= (INT64_C(1) << (8u * fo->arg - 1u))) ok = 0;
                             xm_put(&enc[k], d, fo->arg);
                         }
@@ -474,6 +490,9 @@ int xc_encode_m32c(xc_context *ctx, const char *word, const char *text)
             if (ok && !s.unresolved) {
                 cdisasm_m32c_instruction in;
                 if (cdisasm_m32c_decode(ctx->processor, 0, bytes, length, ctx->pc, NULL, &in) != length || in.form_id != f) ok = 0;
+                else
+                    for (k = 0; k < form->operand_count; ++k) /* the decoder prints targets modulo 2^32, as objdump */
+                        if (enc[k].label && ((in.operand[k].value ^ enc[k].target) & xm_space(cpu))) ok = 0;
             }
             if (ok) {
                 if (s.unresolved) st.unresolved = true;

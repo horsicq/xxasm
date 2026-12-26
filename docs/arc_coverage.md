@@ -7,20 +7,20 @@ and xxasm (`src/xxasm_arc.c`, `XXASM_ENABLE_ARC`).
 
 ## Where the table comes from
 
-`cdisasm/tools/data/arc/arc_forms.txt` holds 4,858 forms (667
+`cdisasm/tools/data/arc/arc_forms.txt` holds 4,865 forms (668
 mnemonics) in four spaces:
 
 | Space | Instruction set | Size | Forms | Mnemonics |
 |---|---|---|---|---|
-| `cw` | ARCompact (ARC600/ARC601/ARC700) | 32-bit (+ limm, NPS-400 48/64-bit) | 1,687 | 352 |
+| `cw` | ARCompact (ARC600/ARC601/ARC700) | 32-bit (+ limm, NPS-400 48/64-bit) | 1,694 | 353 |
 | `ch` | ARCompact | 16-bit | 110 | 57 |
 | `v2w` | ARCv2 (EM/HS) | 32-bit (+ limm) | 2,799 | 429 |
 | `v2h` | ARCv2 | 16-bit (+ limm) | 262 | 65 |
 
-The file is a priority list (the first matching line wins) of 6,883 lines:
-the 4,858 forms and 2,025 lines that mark a cell objdump does not decode
+The file is a priority list (the first matching line wins) of 6,899 lines:
+the 4,865 forms and 2,034 lines that mark a cell objdump does not decode
 (`.word`), which must come before a wider form. Per configuration: ARC600
-1,005 forms / 257 mnemonics, ARC700 1,674 / 385, EM 2,311 / 427..446
+1,005 forms / 257 mnemonics, ARC700 1,681 / 386, EM 2,311 / 427..446
 (by extension), HS 2,710 / 458.
 
 The table was learned from GNU objdump 2.47.20260726 run as a black box
