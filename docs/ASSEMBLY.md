@@ -125,6 +125,13 @@ Expressions use unsigned 64-bit arithmetic with wrapping `+ - *`, unsigned `/ %`
 and logical `>>`, unary `+ - ~`, bitwise `& ^ |`, shifts and parentheses.
 Negative integer literals are supported. Integers may be decimal, `0x` hex,
 `0b` binary, `0o` octal, or NASM-style `1234h` / `101b`; underscores are allowed.
+A plain literal with a leading zero (`010`, `-0953`) follows the processor's
+reference assembler: it is octal for the GNU-as/LLVM targets that read it so
+(ARM, MIPS, M68K, PPC, SPU, IA-64, RISC-V, s390x, LoongArch, SPARC and the
+other binutils/LLVM targets), where an `8` or `9` digit is an error, and
+decimal for x86 (NASM), Z80, RL78, RX, TI C54x, TI C3x/C4x, M680X, 6502,
+MCS-51, TriCore, XCore, NS32K and all bytecode formats. Division and
+remainder by zero, and `INT64_MIN / -1` or `INT64_MIN % -1`, are errors.
 Single-character literals work in expressions. `$` is the current emission
 address, and `$$` is the origin. In data lists and repeated lists, `$` advances
 for each emitted item. Strings accept `\n \r \t \0 \\ \' \" \xHH` escapes.
