@@ -48,6 +48,26 @@ word address of the instruction itself, which PC-relative operands need, is
 the location counter / 4; an instruction at a byte address that is not a
 multiple of 4 is an error.
 
+A branch, call or `rptb` target that is nothing but a label (`br start`) or
+the location counter (`br $`) is a byte address where a word address is
+needed. The value is encoded as written, and
+`xxasm_assemble_with_diagnostics` reports a warning
+(`XXASM_DIAGNOSTIC_WARNING`, "... write 'start/4'"). `start/4`, any other
+expression, an `equ` constant and a number are silent; so is the tms320c30
+displacement operand, which is not a target.
+
+Float literals (`ldf 2.5,r0`: digits, an optional `.` and an optional
+decimal exponent) are read by the backend itself and not by `strtod`: the
+decimal point is always `.`, whatever `LC_NUMERIC` of the process is (an
+application that calls `setlocale(LC_ALL, "")` under a German or Russian
+locale would otherwise read `2.55` as 2). cdisasm prints them the same way.
+
+TI's second names of seven conditions are accepted in every conditional
+mnemonic (`bz`, `bnzd`, `callnc`, `ldin`, `ldfnn`, `dbnz`, `retsz`,
+`trapp`, `bzat`): `c` = `lo`, `nc` = `hs`, `z` = `eq`, `nz` = `ne`,
+`p` = `gt`, `n` = `lt`, `nn` = `ge`. `tic4x-coff-as` gives the same words;
+cdisasm prints the names of objdump.
+
 ## Syntax: tms320c3x, tms320c4x
 
 What cdisasm and objdump print, case-insensitive; one statement is one word.
@@ -106,9 +126,12 @@ objdump prints the second half on a line of its own):
   `trap 0x5`; `ldp 0x120000` (the page shifted left by 16, 0..0xFF0000);
 - floats are read with that objdump's value model: the exponent field is
   taken unsigned (0..15) and exponent 8 is 0.0, so the value must be 0 or
-  in [1, 256), [512, 65536), [-256, -1] or [-65536, -512]. objdump prints
+  in [1, 256), [512, 65536), [-256, -1) or [-65536, -512). objdump prints
   two decimals (`ldf 2.55,r0`), which do not identify the encoding: the
-  nearest encoding is taken (checked for all 65,536 values: the text
+  nearest encoding is taken. A value half a mantissa step or more past the
+  end of a range is an error and is not rounded in (`ldf 256,r0`,
+  `ldf 65535,r0`, `ldf 65536,r0`, `ldf -512,r0`); only `-1.00`, the text of
+  -1.000488, is taken (checked for all 65,536 values: the text
   assembles to a word that prints the same text; 47,162 are the same word);
 - bits that objdump does not look at are written as TI defines them
   (`push`/`pop`, the rotates, `rpts`, the trap vector 0x20 + n,

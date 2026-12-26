@@ -92,6 +92,11 @@ them, except in the `// target` comment of a PC-relative branch.
 - `imm N` may also be written as its own statement (-32768..65535), which is
   what the disassembly looks like. gas refuses that ("An IMM instruction
   should not be present in the .s file").
+- An explicit `imm` directly before an instruction whose own number does not
+  fit 16 bits is dead (`imm 0x1234` / `addik r1, r2, 0x8000` assembles to
+  `imm; imm; addik`, and the processor uses the second prefix). xxasm
+  assembles it as written and reports a warning through the diagnostic
+  callback (`xxasm_assemble_with_diagnostics`).
 
 ### Branch operands
 
@@ -152,7 +157,7 @@ Run on 2026-12-25 with GNU binutils 2.47.20260726 (`all-objdump`,
 | Sampled differential with `imm` pairs and branch-target comments (`--random 50000`), at address 0 and ending at 2^32 | big 2 x 3,373,069 words, little 2 x 3,372,969 words, 0 differences |
 | ctest `cdisasm_microblaze_objdump_differential` (`--random 20000`) | passes (Release, ASAN/UBSAN, all-on builds) |
 | `cdisasm_microblaze_tests` | 1346 checks, 0 failures |
-| `xxasm_microblaze_tests` | 155 checks, 0 failures |
+| `xxasm_microblaze_tests` | 165 checks, 0 failures |
 | `xxasm_microblaze_catalog_audit` (every form: print, assemble, compare) | 282 forms; pass 17833, equivalent 151, pseudo 64, prefix pass 2571, prefix folded 117, gaps 0, mismatches 0 |
 | The same with `--samples 400 --seed 99` (ASAN/UBSAN build) | pass 111391, equivalent 1009, pseudo 400, prefix pass 16669, prefix folded 131, gaps 0, mismatches 0 |
 | gas cross-check `as_xcheck.py`, strict-mode texts of 280 mnemonics, each endianness | 32784 texts: 32698 identical bytes, 86 `imm` statements (gas refuses them), 0 gas rejects, 0 different |

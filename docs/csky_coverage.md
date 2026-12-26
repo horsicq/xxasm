@@ -302,6 +302,18 @@ applied, GCC, Debug, `-fsanitize=address,undefined`, `-Wall -Wextra -Wunused`:
 
 ## Limits
 
+- Numbers: an immediate, displacement, branch target or literal address
+  outside -2^31 ... 2^32 - 1 is an error (it never wraps into range;
+  csky-elf-as: "immediate is overflow"); a float immediate that is not a
+  finite number is an error.
+- Float immediates (`fmovi*`) are decimal numbers with a `.`
+  (`[+-]digits[.digits][e[+-]digits]`) and are read and printed the same
+  way under every process locale (a host that called `setlocale(LC_ALL, "")`
+  under de_DE or ru_RU included); the locale is never read through
+  `localeconv` or changed. Hexadecimal floats are not taken.
+- Flags: the V2 `pop` cells are `branch, return` (pop restores the registers
+  and returns through r15); objdump gives no such information, the flags
+  are from the instruction set.
 - The table is what objdump 2.47 prints, including its quirks
   (`unkown register`, empty operands such as `ldq , (r3)`, `fmovis` with
   no operands for the 16-bit word 0 under flag 27). It is not checked

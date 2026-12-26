@@ -273,6 +273,42 @@ static int xk_enabled(const cdisasm_csky_form *form, uint64_t isa)
     return form->req ? (isa & form->req) == form->req : (isa & form->isa) != 0;
 }
 
+/* A decimal number with a '.' ([+-]digits[.digits][e[+-]digits]) in every
+ * locale. strtod takes the decimal point of the process locale (a host may
+ * have called setlocale(LC_ALL, "")), so the text is checked here and handed
+ * to strtod with the decimal point that printf writes at this moment. No
+ * locale is read through localeconv or changed. */
+static int xk_real(const char *text, double *value)
+{
+    char probe[16], buffer[96];
+    const char *p = text;
+    char *end = NULL;
+    size_t at = 0, sep, digits = 0;
+    snprintf(probe, sizeof(probe), "%.1f", 0.5); /* "0", the decimal point, "5" */
+    sep = strlen(probe);
+    if (sep < 3 || probe[0] != '0' || probe[sep - 1] != '5') return 0;
+    sep -= 2;
+    if (strlen(text) + sep >= sizeof(buffer)) return 0;
+    if (*p == '+' || *p == '-') buffer[at++] = *p++;
+    for (; *p >= '0' && *p <= '9'; ++digits) buffer[at++] = *p++;
+    if (*p == '.') {
+        memcpy(buffer + at, probe + 1, sep);
+        at += sep;
+        for (++p; *p >= '0' && *p <= '9'; ++digits) buffer[at++] = *p++;
+    }
+    if (!digits) return 0;
+    if (*p == 'e' || *p == 'E') {
+        buffer[at++] = *p++;
+        if (*p == '+' || *p == '-') buffer[at++] = *p++;
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') buffer[at++] = *p++;
+    }
+    if (*p) return 0;
+    buffer[at] = 0;
+    *value = strtod(buffer, &end);
+    return end == buffer + at;
+}
+
 /* Parses the captures by the cell's operand kinds: 1 ok, 0 no match, -1 error reported. */
 static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture[][XK_CAPTURE], uint32_t count, xk_operand *out, int *unresolved)
 {
@@ -317,9 +353,7 @@ static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture
                 break;
             }
             case CDISASM_CSKY_OPK_FMANT: {
-                char *end = NULL;
-                op->real = strtod(text, &end);
-                if (end == text || *end) return 0;
+                if (!xk_real(text, &op->real)) return 0;
                 if (!(op->real >= -1e9 && op->real <= 1e9)) return 0; /* also NaN and infinity */
                 op->is_float = 1;
                 break;
@@ -331,9 +365,38 @@ static int xk_parse(xc_context *ctx, const cdisasm_csky_form *form, char capture
     return n == count;
 }
 
-static void xk_real_text(double v, char *text, size_t capacity)
+/* "%.7g" of the C locale in every locale, as cdisasm's csky_real */
+static int xk_real_text(char *text, size_t capacity, double value)
 {
-    snprintf(text, capacity, "%.7g", v);
+    char raw[48], out[48];
+    const char *p = raw;
+    char digit[7];
+    int i, exponent, last = 6, at = 0;
+    snprintf(raw, sizeof(raw), "%.6e", value);
+    if (*p == '-') out[at++] = *p++;
+    if (*p < '0' || *p > '9') return snprintf(text, capacity, "%s", raw); /* inf, nan: letters in every locale */
+    digit[0] = *p++;
+    while (*p && (*p < '0' || *p > '9')) ++p; /* the decimal point of the locale, one or more bytes */
+    for (i = 1; i < 7; ++i) digit[i] = *p >= '0' && *p <= '9' ? *p++ : '0';
+    exponent = *p == 'e' || *p == 'E' ? atoi(p + 1) : 0;
+    while (last > 0 && digit[last] == '0') --last;
+    if (exponent < -4 || exponent >= 7) {
+        out[at++] = digit[0];
+        if (last > 0) out[at++] = '.';
+        for (i = 1; i <= last; ++i) out[at++] = digit[i];
+        at += snprintf(out + at, sizeof(out) - (size_t)at, "e%c%02d", exponent < 0 ? '-' : '+', exponent < 0 ? -exponent : exponent);
+    } else if (exponent >= 0) {
+        for (i = 0; i <= exponent; ++i) out[at++] = digit[i];
+        if (last > exponent) out[at++] = '.';
+        for (i = exponent + 1; i <= last; ++i) out[at++] = digit[i];
+    } else {
+        out[at++] = '0';
+        out[at++] = '.';
+        for (i = -1; i > exponent; --i) out[at++] = '0';
+        for (i = 0; i <= last; ++i) out[at++] = digit[i];
+    }
+    out[at] = 0;
+    return snprintf(text, capacity, "%s", out);
 }
 
 /* Encodes the operands into the cell and checks that cdisasm decodes the
@@ -404,13 +467,14 @@ static int xk_try(xc_context *ctx, uint32_t form_id, const xk_operand *ops, uint
         for (i = 0; i < count && ok; ++i) {
             const cdisasm_csky_operand *d = &in.operand[i];
             if (ops[i].is_float) {
-                char got[40];
+                char got[48];
+                double seven = 0;
                 if (d->type != CDISASM_CSKY_OP_FIMM) ok = 0;
                 else {
                     /* the exact value, or the seven digits cdisasm prints for it */
                     double exact = (double)d->value / (double)(UINT64_C(1) << (d->exponent & 63u));
-                    xk_real_text(exact, got, sizeof(got));
-                    ok = ops[i].real == exact || ops[i].real == strtod(got, NULL);
+                    xk_real_text(got, sizeof(got), exact);
+                    ok = ops[i].real == exact || (xk_real(got, &seven) && ops[i].real == seven);
                 }
             } else if (d->type == CDISASM_CSKY_OP_REG) {
                 ok = d->reg_class == ops[i].reg_class && d->value == ops[i].value;

@@ -169,7 +169,10 @@ static int xa_solve(uint32_t expr_id, int64_t value, xa_state *st)
     uint8_t free_bit[64];
     int64_t free_coef[64];
     uint32_t n = 0, i, j, neg = 0, combo;
-    int64_t rest = value - e->constant;
+    int64_t rest;
+    /* every operand is a 32-bit quantity: nothing larger can be encoded (and the sums below cannot overflow) */
+    if (value > INT64_C(0x1FFFFFFFF) || value < -INT64_C(0x1FFFFFFFF)) return 0;
+    rest = value - e->constant;
     for (i = 0; i < e->count; ++i) {
         uint64_t m = UINT64_C(1) << terms[i].bit;
         if (st->set & m) {
@@ -330,6 +333,13 @@ static int xa_flags(const cdisasm_arc_template *t, uint32_t index, const xa_stat
     return 0;
 }
 
+/* An operand is 32 bits wide: a value is taken as written from -2^31 to 2^32-1 (the two readings of a
+ * 32-bit pattern); anything else would be cut, so it is refused. */
+static int xa_fits32(int64_t v)
+{
+    return v >= -INT64_C(0x80000000) && v <= INT64_C(0xFFFFFFFF);
+}
+
 /* One operand: 1 set, 0 does not fit, -1 error reported. alt picks between the readings of a
  * register place (0: register / "0" as no register, 1: long immediate). */
 static int xa_plain_number(const char *text)
@@ -366,7 +376,7 @@ static int xa_text_match(xc_context *ctx, uint32_t column, uint16_t id, const ch
         if (xa_same(atom, s)) v = n;
         else if (xa_register(column, atom, &reg) || !(isdigit((unsigned char)atom[0]) || atom[0] == '-' || atom[0] == '+' || atom[0] == '(')) return 0;
         else if (!xa_value(ctx, atom, &v, &u)) return -1;
-        if (u || (uint32_t)(uint64_t)v != (uint32_t)(uint64_t)n) return 0;
+        if (u || !xa_fits32(v) || (uint32_t)(uint64_t)v != (uint32_t)(uint64_t)n) return 0;
         want->type = CDISASM_ARC_OP_IMM;
         want->value = (int64_t)((uint64_t)n & 0xFFFFFFFFu);
         return 1;
@@ -427,6 +437,7 @@ static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operan
             else {
                 if (!xa_value(ctx, atom, &v, &u)) return -1;
                 if (u) *unresolved = true;
+                else if (!xa_fits32(v)) return 0;
             }
             if (!xa_solve(d->expr, d->limm, st)) return 0;
             if (!xa_set_field(st, 32, 16, (uint32_t)v & 0xFFFFu) || !xa_set_field(st, 48, 16, ((uint32_t)v >> 16) & 0xFFFFu)) return 0;
@@ -444,14 +455,23 @@ static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operan
                 want->type = 0;
                 return 1;
             }
-            if (target && !xa_plain_number(atom)) {
-                /* a label or an expression is the target; a plain number the displacement, as objdump prints it */
-                v -= (int64_t)(target == 2u ? (ctx->pc & ~UINT64_C(3)) : ctx->pc);
+            if ((target && !xa_plain_number(atom)) || d->base) {
+                /* An address: a label or an expression is the target (a plain number is the displacement, as
+                 * objdump prints it); a pc-relative operand is printed with the pc added. The CPU's addresses
+                 * are 32 bits and wrap: the address must be a 32-bit value, or lie in the same 4 GiB as the
+                 * location counter (an origin above 4 GiB), and the distance is taken modulo 2^32. */
+                uint32_t pc_base = (uint32_t)(((target ? target == 2u : d->base == 1u) ? (ctx->pc & ~UINT64_C(3)) : ctx->pc) & 0xFFFFFFFFu);
+                uint32_t distance;
+                if (!xa_fits32(v) && ((uint64_t)v >> 32) != (ctx->pc >> 32)) return 0;
+                distance = (uint32_t)(uint64_t)v - pc_base;
+                want->type = CDISASM_ARC_OP_IMM;
+                want->value = d->base ? (int64_t)((uint64_t)v & 0xFFFFFFFFu) : (int64_t)distance;
+                v = (int32_t)distance;
+            } else {
+                if (!xa_fits32(v)) return 0;
+                want->type = CDISASM_ARC_OP_IMM;
+                want->value = (int64_t)((uint64_t)v & 0xFFFFFFFFu);
             }
-            want->type = CDISASM_ARC_OP_IMM;
-            want->value = (int64_t)((uint64_t)v & 0xFFFFFFFFu);
-            if (d->base == 1u) v -= (int64_t)(ctx->pc & ~UINT64_C(3));
-            else if (d->base == 2u) v -= (int64_t)ctx->pc;
             tries[0] = v;
             tries[1] = (int32_t)(uint32_t)(uint64_t)v;
             tries[2] = (int64_t)((uint64_t)v & 0xFFFFFFFFu);

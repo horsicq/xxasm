@@ -48,7 +48,33 @@ typedef struct xt_state {
     uint32_t word2, set2; /* second opcode word (6Fxx page) or the 16-bit constant */
     uint32_t lk;
     bool has_lk, dopt_skipped, xdopt_skipped, unresolved;
+    const char *target; /* token of a branch/call/rptb target address, for xt_warn_byte_label */
 } xt_state;
+
+/* In xxasm.c (added by the tic54x/tic4x plugins): is name a label, i.e. a symbol bound to the location counter? */
+int xc_symbol_is_label(xc_context *ctx, const char *name);
+
+/* A branch target that is nothing but a label (or the location counter) is a
+ * BYTE address, twice the word address the instruction needs. The value is
+ * encoded as written; this warns (xxasm_assemble_with_diagnostics). */
+static void xt_warn_byte_label(xc_context *ctx, const char *name, const char *tok)
+{
+    xxasm_diagnostic message;
+    size_t i;
+    if (!ctx->final || !ctx->diagnostic || !tok) return;
+    if (strcmp(tok, "$") && strcmp(tok, ".")) {
+        if (!(isalpha((unsigned char)tok[0]) || tok[0] == '_' || tok[0] == '.')) return;
+        for (i = 1; tok[i]; ++i)
+            if (!(isalnum((unsigned char)tok[i]) || tok[i] == '_' || tok[i] == '.' || tok[i] == '$')) return;
+        if (!xc_symbol_is_label(ctx, tok)) return;
+    }
+    memset(&message, 0, sizeof(message));
+    message.line = ctx->line;
+    message.severity = XXASM_DIAGNOSTIC_WARNING;
+    snprintf(message.message, sizeof(message.message),
+             "%s: the target '%.60s' is a byte address (labels count bytes) but TMS320C54x addresses count 16-bit words; write '%.60s/2'", name, tok, tok);
+    ctx->diagnostic(&message, ctx->diagnostic_user);
+}
 
 static int xt_ieq(const char *a, const char *b)
 {
@@ -454,6 +480,7 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
             if (unres) s->unresolved = true;
             else if (v < 0 || v > 0xFFFF) return 0;
             s->word2 = (uint32_t)v & 0xFFFFu;
+            if (form->form_flags & (CDISASM_TIC54X_FORM_BRANCH | CDISASM_TIC54X_FORM_CALL | CDISASM_TIC54X_FORM_REPEAT)) s->target = tok;
             break;
         case CDISASM_TIC54X_OPK_FAR:
             if ((r = xt_value(ctx, tok, &v, &unres)) <= 0) return r;
@@ -461,6 +488,7 @@ static int xt_match(xc_context *ctx, const cdisasm_tic54x_form *form, uint32_t k
             else if (v < 0 || v > 0x7FFFFF) return 0;
             s->word2 = (uint32_t)v & 0xFFFFu;
             if (!xt_write(form, s, 0x7Fu, (uint32_t)(v >> 16) & 0x7Fu)) return 0;
+            s->target = tok;
             break;
         default: {
             /* numbers: "#n" immediates and plain counts */
@@ -640,6 +668,7 @@ int xc_encode_tic54x(xc_context *ctx, const char *word, const char *text)
         return xc_error(ctx, "%s%s%s: invalid operands", name, sep ? " || " : "", name2);
     }
     if (best_state.unresolved && ctx->final) return xc_error(ctx, "undefined symbol in TMS320C54x operand");
+    xt_warn_byte_label(ctx, name, best_state.target);
     words[length++] = best_state.word & 0xFFFFu;
     if (best_state.has_lk) words[length++] = best_state.lk;
     if (forms[best].words == 2) words[length++] = best_state.word2 & 0xFFFFu;

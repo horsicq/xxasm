@@ -327,6 +327,21 @@ int xc_encode_microblaze(xc_context *ctx, const char *word, const char *text)
         if (r < 0) return 0;
         if (!r) continue;
         if (enc.unresolved && ctx->final) return xc_error(ctx, "undefined symbol in MicroBlaze operand");
+        if (ctx->final) {
+            /* an explicit "imm" directly before an instruction that brings its own prefix is dead:
+             * the processor uses the second one */
+            if (enc.has_prefix && ctx->microblaze_imm_pending && ctx->microblaze_imm_end == ctx->pc && ctx->diagnostic) {
+                xxasm_diagnostic message;
+                memset(&message, 0, sizeof(message));
+                message.line = ctx->line;
+                message.severity = XXASM_DIAGNOSTIC_WARNING;
+                snprintf(message.message, sizeof(message.message),
+                         "MicroBlaze: the imm statement before '%s' has no effect: the immediate does not fit 16 bits and gets its own imm prefix", name);
+                ctx->diagnostic(&message, ctx->diagnostic_user);
+            }
+            ctx->microblaze_imm_pending = (forms[f].form_flags & CDISASM_MICROBLAZE_FORM_PREFIX) != 0;
+            ctx->microblaze_imm_end = ctx->pc + 4u;
+        }
         if (enc.has_prefix) xb_store(ctx, enc.prefix);
         xb_store(ctx, enc.word);
         return 1;

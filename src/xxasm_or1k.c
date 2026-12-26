@@ -202,8 +202,12 @@ static int xo_put(xc_context *ctx, uint32_t kind, char **text, uint64_t pc, uint
             *field = (uint32_t)v;
             return 1;
         case CDISASM_OR1K_OPK_DISP26: {
-            int64_t d = xo_sext32((int64_t)((uint64_t)v - (uint32_t)pc));
-            if (v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX || (d & 3)) return 0;
+            /* The address space is 32 bits wide and wraps. A target is either a 32-bit
+             * address or within the field's reach of this instruction (code placed above
+             * 4 GiB reaches its own labels); any other target would lose its high bits. */
+            int64_t d = xo_sext32((int64_t)((uint64_t)v - (uint32_t)pc)), distance = (int64_t)((uint64_t)v - pc);
+            if ((v < -(INT64_C(1) << 31) || v > (int64_t)UINT32_MAX) && (distance < -(INT64_C(1) << 27) || distance >= (INT64_C(1) << 27))) return 0;
+            if (d & 3) return 0;
             d /= 4;
             if (d < -(INT64_C(1) << 25) || d >= (INT64_C(1) << 25)) return 0;
             *field = (uint32_t)d & UINT32_C(0x03FFFFFF);

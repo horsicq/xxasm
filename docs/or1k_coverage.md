@@ -42,7 +42,8 @@ Both assemble and decode the same instructions to the same words and text
 (objdump shows no difference between `-m or1k` and `-m or1knd` in any of
 the words compared). In cdisasm they differ in
 `CDISASM_OR1K_FLAG_DELAY_SLOT`, set for `l.j l.jal l.bf l.bnf l.jr l.jalr`
-on `or1k` only. Data (`dw`, `dd`) is big-endian. The numeric form is
+on `or1k` only. `CDISASM_OR1K_FLAG_RETURN` is set for `l.jr r9` and for
+`l.rfe` (return from exception; no delay slot). Data (`dw`, `dd`) is big-endian. The numeric form is
 `processor 0x00290000+N, 0` (N 0..1; the mode must be 0).
 
 ## Syntax
@@ -56,7 +57,7 @@ What objdump prints, which is also or1k-elf-as's syntax:
 | 16-bit immediate | signed decimal (`l.addi l.addic l.xori l.muli l.maci l.sf*i`) or hexadecimal (`l.andi l.ori l.movhi l.mfspr l.mtspr l.nop l.sys l.trap`) | -32768..65535 for all of them (the field holds the low 16 bits) |
 | shift count | hexadecimal | 0..63 |
 | memory | `disp(rA)`, signed decimal | -32768..65535 |
-| branch target | absolute address or label | pc + a multiple of 4 within 26 signed bits of words, wrapping at 32 bits |
+| branch target | absolute address or label | pc + a multiple of 4 within 26 signed bits of words, wrapping at 32 bits; a target that is not a 32-bit address must be within that reach of the instruction (code above 4 GiB and its own labels) |
 | `l.adrp` address | absolute address or label | any 32-bit address; its 8 KiB page is encoded |
 
 - `l.nop` alone is `l.nop 0x0` (as gas).
@@ -108,8 +109,8 @@ purpose:
 | cdisasm vs `all-objdump`, per major opcode (all 64), `or1k` and `or1knd`: structured words + every low half with four register settings + 1,000,000 random words per opcode, at 0xfff00000 (targets wrap) | 82,276,864 words per CPU, 0 differences |
 | the same with 200,000 random words per opcode, at 0x7ffff000 (addresses cross 0x80000000) | 14,299,648 words per CPU, 0 differences |
 | the same as the ctest (`cdisasm_or1k_objdump_differential`): structured + 20,000 random per opcode, at 0x10000 | 2,779,648 words per CPU, 0 differences |
-| `cdisasm_or1k_tests` | 1,202 checks (3 words per form and 14 invalid words on both CPUs, texts from objdump) |
-| `xxasm_or1k_tests` | 203 checks; 155 encodings are or1k-elf-as's |
+| `cdisasm_or1k_tests` | 1,205 checks (3 words per form and 14 invalid words on both CPUs, texts from objdump) |
+| `xxasm_or1k_tests` | 217 checks; 155 encodings are or1k-elf-as's |
 | builds | or1k-only cdisasm and xxasm (Debug, ASAN/UBSAN, `-Wall -Wextra -Wunused`) and a Release or1k-only build: 0 warnings in or1k files; all-on build: or1k tests pass |
 | `xxasm_or1k_catalog_audit` | 141 forms, 64 samples each (alternating processors, three addresses): 8,975 pass, 49 equivalent (`l.adrp`), 0 gaps, 0 mismatches |
 | `cdisasm/tools/or1k/as_xcheck.py --count 256` (xxasm vs or1k-elf-as, each CPU) | 36,096 words: xxasm = sample 35,901, equivalent 195; gas = xxasm 35,487, gas != xxasm 0, gas rejects 0; 609 not given to gas (`r32`/`r33`) |

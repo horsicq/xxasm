@@ -51,8 +51,9 @@
  * "(1)" and "*+ar2(d)" elsewhere always has its displacement; a float is
  * read with objdump's value model (exponent field 0..15 unsigned, exponent
  * 8 = 0.0), so that the value must be 0 or in [1, 256), [512, 65536),
- * [-256, -1] or [-65536, -512] (up to one step of the 12-bit mantissa
- * outside is rounded in) and the nearest encoding is taken; "ldp" takes the page shifted left by
+ * [-256, -1) or [-65536, -512) (half a mantissa step or more outside is an
+ * error: 256 and 65536 are not rounded in; "-1.00", the text of -1.000488,
+ * is taken) and the nearest encoding is taken; "ldp" takes the page shifted left by
  * 16 as printed. A text with a blank operand ("absf ,r3": cdisasm's text
  * for a field value without a meaning) is not accepted. "db ar1,5" never
  * reaches this backend (db is xxasm's data directive): write "dbu ar1,5";
@@ -78,7 +79,33 @@
 typedef struct xf_state {
     uint32_t word;
     bool unresolved;
+    const char *target; /* token of a branch/call/rptb target address, for xf_warn_byte_label */
 } xf_state;
+
+/* In xxasm.c (added by the tic4x/tic54x plugins): is name a label, i.e. a symbol bound to the location counter? */
+int xc_symbol_is_label(xc_context *ctx, const char *name);
+
+/* A branch target that is nothing but a label (or the location counter) is a
+ * BYTE address, four times the word address the instruction needs. The value
+ * is encoded as written; this warns (xxasm_assemble_with_diagnostics). */
+static void xf_warn_byte_label(xc_context *ctx, const char *name, const char *tok)
+{
+    xxasm_diagnostic message;
+    size_t i;
+    if (!ctx->final || !ctx->diagnostic || !tok) return;
+    if (strcmp(tok, "$") && strcmp(tok, ".")) {
+        if (!(isalpha((unsigned char)tok[0]) || tok[0] == '_' || tok[0] == '.')) return;
+        for (i = 1; tok[i]; ++i)
+            if (!(isalnum((unsigned char)tok[i]) || tok[i] == '_' || tok[i] == '.' || tok[i] == '$')) return;
+        if (!xc_symbol_is_label(ctx, tok)) return;
+    }
+    memset(&message, 0, sizeof(message));
+    message.line = ctx->line;
+    message.severity = XXASM_DIAGNOSTIC_WARNING;
+    snprintf(message.message, sizeof(message.message),
+             "%s: the target '%.60s' is a byte address (labels count bytes) but TMS320C3x/C4x addresses count 32-bit words; write '%.60s/4'", name, tok, tok);
+    ctx->diagnostic(&message, ctx->diagnostic_user);
+}
 
 static int xf_ieq(const char *a, const char *b)
 {
@@ -154,15 +181,49 @@ static int xf_float_literal(const char *t)
 
 /* Value of a float literal (xf_float_literal): 0 when it is not finite ("1e999")
  * or when a literal that is not zero underflows to zero ("1e-400"). */
+/* The literal is read here and not by strtod: strtod follows LC_NUMERIC and
+ * stops at the '.' under a locale with a decimal comma (de_DE, ru_RU), and
+ * the process locale is the application's. Up to 19 significant digits are
+ * taken exactly; with at most 15 digits and a decimal exponent of at most
+ * 22 in magnitude the result is the correctly rounded double (one exact
+ * operation), which covers every text cdisasm prints. */
 static int xf_float_value(const char *t, double *value)
 {
-    char *end = NULL;
-    double d = strtod(t, &end);
-    if (!end || *end || !isfinite(d)) return 0;
-    if (d == 0.0)
-        for (; *t && *t != 'e' && *t != 'E'; ++t)
-            if (*t >= '1' && *t <= '9') return 0;
-    *value = d;
+    static const double pow10[23] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    uint64_t mantissa = 0;
+    long exponent = 0, written = 0;
+    int negative = 0, digits = 0, fraction = 0, exponent_negative = 0;
+    double d;
+    if (*t == '-' || *t == '+') negative = *t++ == '-';
+    for (; isdigit((unsigned char)*t) || (*t == '.' && !fraction); ++t) {
+        if (*t == '.') {
+            fraction = 1;
+            continue;
+        }
+        if (digits < 19) {
+            mantissa = mantissa * 10u + (uint64_t)(*t - '0');
+            if (mantissa) ++digits;
+            if (fraction) --exponent;
+        } else if (!fraction) {
+            ++exponent; /* digits past the 19th only scale */
+        }
+    }
+    if (*t == 'e' || *t == 'E') {
+        ++t;
+        if (*t == '-' || *t == '+') exponent_negative = *t++ == '-';
+        for (; isdigit((unsigned char)*t); ++t)
+            if (written < 100000) written = written * 10 + (*t - '0');
+        exponent += exponent_negative ? -written : written;
+    }
+    if (*t) return 0;
+    if (!mantissa) return *value = 0.0, 1;
+    if (exponent > 330 || exponent < -360) return 0; /* overflows to infinity or underflows to zero */
+    d = (double)mantissa;
+    for (; exponent > 22; exponent -= 22) d *= 1e22;
+    for (; exponent < -22; exponent += 22) d /= 1e22;
+    d = exponent >= 0 ? d * pow10[exponent] : d / pow10[-exponent];
+    if (!isfinite(d) || d == 0.0) return 0;
+    *value = negative ? -d : d;
     return 1;
 }
 
@@ -403,6 +464,7 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
             if (unres) s->unresolved = true;
             else if (v < 0 || v > 0xFFFFFF) return 0;
             xf_put(s, 0xFFFFFFu, 0, (uint32_t)v);
+            s->target = tok;
             return 1;
         case CDISASM_TIC4X_OPK_P24:
         case CDISASM_TIC4X_OPK_P24D:
@@ -411,6 +473,7 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
             int wide = kind == CDISASM_TIC4X_OPK_P24 || kind == CDISASM_TIC4X_OPK_P24D;
             uint32_t base = wordaddr + ((kind == CDISASM_TIC4X_OPK_P24D || kind == CDISASM_TIC4X_OPK_P16D) ? 3u : 1u);
             int32_t d;
+            s->target = tok;
             if (unres) {
                 s->unresolved = true;
                 return 1;
@@ -425,7 +488,12 @@ static int xf_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_state 
     }
 }
 
-/* Nearest short float in the value model of objdump -m tms320c30; 0 when there is none. */
+/* Nearest short float in the value model of objdump -m tms320c30; 0 when there is none.
+ * The value is rounded to the nearest 12-bit mantissa; when that falls past the end of a
+ * binade, i.e. the value is half a mantissa step or more outside (256, 65535, 65536,
+ * 255.97, 0.9997, -512), it is an error and is not rounded in. The one exception is the
+ * text objdump prints, with its two decimals, for the end of a binade ("-1.00" is the
+ * text of -1.000488, and -1.0 has no encoding). */
 static int xf_c30_float(double value, uint32_t *raw)
 {
     double best = 0.0;
@@ -438,14 +506,16 @@ static int xf_c30_float(double value, uint32_t *raw)
         for (sign = 0; sign < 2u; ++sign) {
             double m = value / scale, f = sign ? (m + 2.0) * 2048.0 : (m - 1.0) * 2048.0, got, err;
             long fraction;
+            int outside = 0;
             if (f < -1.0 || f > 2048.0) continue;
             fraction = (long)floor(f + 0.5);
-            /* the ends of a binade whose neighbour does not exist ("-1.00" is printed for -1.000488) */
-            if (fraction < 0) fraction = 0;
-            if (fraction > 2047) fraction = 2047;
+            if (fraction < 0) fraction = 0, outside = 1;
+            if (fraction > 2047) fraction = 2047, outside = 1;
             got = (sign ? -2.0 + (double)fraction / 2048.0 : 1.0 + (double)fraction / 2048.0) * scale;
             err = fabs(got - value);
             if (err > scale / 2048.0) continue; /* more than one step away: not this exponent */
+            /* past the end of the binade: only the two-decimal text of that end itself is taken */
+            if (outside && fabs(floor(got * 100.0 + 0.5) / 100.0 - value) > 1e-9) continue;
             if (!found || err < best) best = err, found = 1, *raw = e << 12 | sign << 11 | (uint32_t)fraction;
         }
     }
@@ -548,6 +618,7 @@ static int xf_c30_operand(xc_context *ctx, uint32_t kind, const char *tok, xf_st
             if (unres) s->unresolved = true;
             else if (v < 0 || v > 0xFFFFFF) return 0;
             xf_put(s, 0xFFFFFFu, 0, (uint32_t)v);
+            s->target = tok;
             return 1;
         default: return 0;
     }
@@ -593,6 +664,35 @@ static int xf_name(char *text, char *name, size_t capacity, char **rest)
     return 1;
 }
 
+/* TI's second names of seven conditions (SPRU031, condition codes):
+ * c = lo, nc = hs, z = eq, nz = ne, p = gt, n = lt, nn = ge. Rewrites
+ * "bz", "bnzd", "callnc", "ldin", "retsp", "dbnnd", "bzat" ... in place to
+ * the name of the form table; 0 when the mnemonic is not of that kind. */
+static int xf_condition_alias(char *name, size_t capacity)
+{
+    static const char *const prefix[] = {"call", "trap", "rets", "reti", "ldi", "ldf", "laj", "lat", "db", "b"};
+    static const char *const alias[][2] = {{"nc", "hs"}, {"nz", "ne"}, {"nn", "ge"}, {"c", "lo"}, {"z", "eq"}, {"p", "gt"}, {"n", "lt"}};
+    static const char *const suffix[] = {"", "d", "at", "af"};
+    size_t p, a, x;
+    for (p = 0; p < sizeof(prefix) / sizeof(prefix[0]); ++p) {
+        size_t n = strlen(prefix[p]);
+        if (strncmp(name, prefix[p], n)) continue;
+        for (a = 0; a < sizeof(alias) / sizeof(alias[0]); ++a) {
+            size_t m = strlen(alias[a][0]);
+            if (strncmp(name + n, alias[a][0], m)) continue;
+            for (x = 0; x < sizeof(suffix) / sizeof(suffix[0]); ++x)
+                if (!strcmp(name + n + m, suffix[x])) {
+                    char canon[16];
+                    snprintf(canon, sizeof(canon), "%s%s%s", prefix[p], alias[a][1], suffix[x]);
+                    if (strlen(canon) >= capacity) return 0;
+                    memcpy(name, canon, strlen(canon) + 1);
+                    return 1;
+                }
+        }
+    }
+    return 0;
+}
+
 static int xf_name_is(const char *form_name, const char *name, size_t operands)
 {
     size_t n;
@@ -613,6 +713,8 @@ int xc_encode_tic4x(xc_context *ctx, const char *word, const char *text)
     size_t count, split;
     int n, n2 = 0;
     bool known = false, unresolved = false;
+    const char *target = NULL;
+    int attempt;
     cdisasm_tic4x_instruction decoded;
     ctx->size = 0;
     ctx->catalog_verified = true;
@@ -643,66 +745,73 @@ int xc_encode_tic4x(xc_context *ctx, const char *word, const char *text)
         split = count = 1;
     }
     /* tms320c30: "db" is xxasm's data directive, so the unconditional dbCOND is also taken as "dbu" ("dbud") */
-    c30name = cpu == 2u && !strcmp(name, "dbu") ? "db" : cpu == 2u && !strcmp(name, "dbud") ? "dbd" : name;
-    for (f = 0; f < total && best == 0xFFFFFFFFu; ++f) {
-        const cdisasm_tic4x_form *form = &forms[f];
-        xf_state s;
-        uint32_t k;
-        size_t t = 0;
-        int ok = 1;
-        if (!(form->cpus >> cpu & 1u)) continue;
-        const char *fname = cpu == 2u ? cdisasm_tic4x_c30_name(form->name_id) : cdisasm_tic4x_name(form->name_id);
-        const char *fname2 = form->name2_id == CDISASM_TIC4X_NO_NAME ? NULL : cpu == 2u ? cdisasm_tic4x_c30_name(form->name2_id) : cdisasm_tic4x_name(form->name2_id);
-        if (cpu == 2u ? !fname || strcmp(fname, c30name) : !xf_name_is(fname, name, split)) continue;
-        /* "cmpi3 a,b" (cmpf3, tstb3) is the three-operand opcode, not "cmpi a,b" */
-        if (cpu != 2u && fname && strcmp(fname, name) && !(form->match >> 29)) continue;
-        if (cpu == 2u && form->match != 0x66000000u && !strcmp(name, "swi")) continue; /* objdump prints swi for 0x65/0x67 too */
-        if ((form->name2_id != CDISASM_TIC4X_NO_NAME) != (sep != NULL)) {
-            known = true;
-            continue;
-        }
-        if (sep && (cpu == 2u ? !fname2 || strcmp(fname2, name2) : !xf_name_is(fname2, name2, count - split))) continue;
-        known = true;
-        s.word = form->match;
-        s.unresolved = false;
-        for (k = 0; k < form->kind_count && ok; ++k) {
-            int r;
-            if (form->kind[k] == CDISASM_TIC4X_OPK_PAR) {
-                ok = t == split;
+    for (attempt = 0; attempt < 2; ++attempt) {
+        c30name = cpu == 2u && !strcmp(name, "dbu") ? "db" : cpu == 2u && !strcmp(name, "dbud") ? "dbd" : name;
+        for (f = 0; f < total && best == 0xFFFFFFFFu; ++f) {
+            const cdisasm_tic4x_form *form = &forms[f];
+            xf_state s;
+            uint32_t k;
+            size_t t = 0;
+            int ok = 1;
+            if (!(form->cpus >> cpu & 1u)) continue;
+            const char *fname = cpu == 2u ? cdisasm_tic4x_c30_name(form->name_id) : cdisasm_tic4x_name(form->name_id);
+            const char *fname2 = form->name2_id == CDISASM_TIC4X_NO_NAME ? NULL : cpu == 2u ? cdisasm_tic4x_c30_name(form->name2_id) : cdisasm_tic4x_name(form->name2_id);
+            if (cpu == 2u ? !fname || strcmp(fname, c30name) : !xf_name_is(fname, name, split)) continue;
+            /* "cmpi3 a,b" (cmpf3, tstb3) is the three-operand opcode, not "cmpi a,b" */
+            if (cpu != 2u && fname && strcmp(fname, name) && !(form->match >> 29)) continue;
+            if (cpu == 2u && form->match != 0x66000000u && !strcmp(name, "swi")) continue; /* objdump prints swi for 0x65/0x67 too */
+            if ((form->name2_id != CDISASM_TIC4X_NO_NAME) != (sep != NULL)) {
+                known = true;
                 continue;
             }
-            if (form->kind[k] == CDISASM_TIC4X_OPK_KNONE) continue; /* a slot without text */
-            if (t >= count) {
-                ok = 0;
-                break;
+            if (sep && (cpu == 2u ? !fname2 || strcmp(fname2, name2) : !xf_name_is(fname2, name2, count - split))) continue;
+            known = true;
+            s.word = form->match;
+            s.unresolved = false;
+            s.target = NULL;
+            for (k = 0; k < form->kind_count && ok; ++k) {
+                int r;
+                if (form->kind[k] == CDISASM_TIC4X_OPK_PAR) {
+                    ok = t == split;
+                    continue;
+                }
+                if (form->kind[k] == CDISASM_TIC4X_OPK_KNONE) continue; /* a slot without text */
+                if (t >= count) {
+                    ok = 0;
+                    break;
+                }
+                r = cpu == 2u ? xf_c30_operand(ctx, form->kind[k], tokens[t], &s) : xf_operand(ctx, form->kind[k], tokens[t], &s);
+                if (r < 0) return 0;
+                if (!r) ok = 0;
+                ++t;
             }
-            r = cpu == 2u ? xf_c30_operand(ctx, form->kind[k], tokens[t], &s) : xf_operand(ctx, form->kind[k], tokens[t], &s);
-            if (r < 0) return 0;
-            if (!r) ok = 0;
-            ++t;
+            if (!ok || t != count) continue;
+            if ((s.word & form->mask) != form->match) continue;
+            best = f;
+            w = s.word;
+            if (cpu == 2u) {
+                /* bits objdump -m tms320c30 does not look at, as TI (and gas) write them */
+                static const struct {
+                    const char *name;
+                    uint32_t bits;
+                } ti[] = {{"pop", 0x00200000u}, {"popf", 0x00200000u}, {"push", 0x00200000u}, {"pushf", 0x00200000u},
+                          {"rol", 0x00600001u}, {"rolc", 0x00600001u}, {"ror", 0x0060FFFFu}, {"rorc", 0x0060FFFFu}, {"rpts", 0x001B0000u}};
+                size_t i;
+                for (i = 0; i < sizeof(ti) / sizeof(ti[0]); ++i)
+                    if (!strcmp(name, ti[i].name)) w |= ti[i].bits & form->ignored;
+            }
+            unresolved = s.unresolved;
+            target = s.target;
         }
-        if (!ok || t != count) continue;
-        if ((s.word & form->mask) != form->match) continue;
-        best = f;
-        w = s.word;
-        if (cpu == 2u) {
-            /* bits objdump -m tms320c30 does not look at, as TI (and gas) write them */
-            static const struct {
-                const char *name;
-                uint32_t bits;
-            } ti[] = {{"pop", 0x00200000u}, {"popf", 0x00200000u}, {"push", 0x00200000u}, {"pushf", 0x00200000u},
-                      {"rol", 0x00600001u}, {"rolc", 0x00600001u}, {"ror", 0x0060FFFFu}, {"rorc", 0x0060FFFFu}, {"rpts", 0x001B0000u}};
-            size_t i;
-            for (i = 0; i < sizeof(ti) / sizeof(ti[0]); ++i)
-                if (!strcmp(name, ti[i].name)) w |= ti[i].bits & form->ignored;
-        }
-        unresolved = s.unresolved;
+        /* an unknown mnemonic may carry one of TI's other condition names: once more with objdump's */
+        if (best != 0xFFFFFFFFu || known || attempt || !xf_condition_alias(name, sizeof(name))) break;
     }
     if (best == 0xFFFFFFFFu) {
         if (!known) return xc_error(ctx, "unknown %s instruction '%s%s%s'", cdisasm_tic4x_cpu_name(ctx->processor), name, sep ? " || " : "", name2);
         return xc_error(ctx, "%s%s%s: invalid operands", name, sep ? " || " : "", name2);
     }
     if (unresolved && ctx->final) return xc_error(ctx, "undefined symbol in TMS320C3x/C4x operand");
+    xf_warn_byte_label(ctx, name, target);
     if (!unresolved) {
         /* the same form again, or a form listed before it that takes some of its words (C30: "ldp" for "ldi N,dp") */
         if (!cdisasm_tic4x_decode_word(ctx->processor, w, ctx->pc / 4u, &decoded) ||

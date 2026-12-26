@@ -42,6 +42,13 @@ The C54x is word-addressed (16-bit words).
   pmad/dmad/far operands are word addresses written as they are. A label
   used as a C54x address must be halved: `b start/2`. No C54x instruction
   is PC-relative, so no encoding depends on the location.
+- A branch, call or `rptb` target (pmad or far address) that is nothing but
+  a label (`b start`) or the location counter (`b $`) is a byte address
+  where a word address is needed. The value is encoded as written, and
+  `xxasm_assemble_with_diagnostics` reports a warning
+  (`XXASM_DIAGNOSTIC_WARNING`, "... write 'start/2'"). `start/2`, any other
+  expression, an `equ` constant and a number are silent, and so are data
+  operands (`stm #start,ar1`, `ld *(start),a`).
 
 ## Syntax
 
