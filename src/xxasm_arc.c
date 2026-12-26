@@ -387,9 +387,10 @@ static int xa_text_match(xc_context *ctx, uint32_t column, uint16_t id, const ch
     return 1;
 }
 
-/* target: 0, or the template's comment base (2 pcl, 3 pc) when this operand is the displacement of the " ;0x..." target. */
-static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operand_desc *d, const char *atom, uint32_t alt, uint32_t target, xa_state *st,
-                      xa_want *want, bool *unresolved)
+/* target: 0, or the template's comment base (2 pcl, 3 pc) when this operand is the displacement of the " ;0x..." target.
+ * aux: this operand place takes auxiliary register names (in this form or in another form of the statement). */
+static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operand_desc *d, const char *atom, uint32_t alt, uint32_t target, uint32_t aux,
+                      xa_state *st, xa_want *want, bool *unresolved)
 {
     uint32_t reg = 0, v32 = 0, k;
     int64_t v = 0;
@@ -433,7 +434,7 @@ static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operan
                 return 0;
             }
             if (d->limm == 255u || xa_register(column, atom, &reg) || xa_pair(column, atom, &reg)) return 0;
-            if (d->aux && xa_aux(column, atom, &v32)) v = v32;
+            if (aux && xa_aux(column, atom, &v32)) v = v32;
             else {
                 if (!xa_value(ctx, atom, &v, &u)) return -1;
                 if (u) *unresolved = true;
@@ -448,7 +449,7 @@ static int xa_operand(xc_context *ctx, uint32_t column, const cdisasm_arc_operan
             int64_t tries[3];
             if (alt) return 0;
             if (xa_register(column, atom, &reg) || xa_pair(column, atom, &reg)) return 0;
-            if (d->aux && xa_aux(column, atom, &v32)) v = v32;
+            if (aux && xa_aux(column, atom, &v32)) v = v32;
             else if (!xa_value(ctx, atom, &v, &u)) return -1;
             if (u) {
                 *unresolved = true;
@@ -567,8 +568,8 @@ static void xa_bytes(const xa_state *st, uint32_t word_bytes, uint32_t length, u
 }
 
 /* Tries one form with one reading of the operands: 1 encoded (bytes, length), 0 no, -1 error. */
-static int xa_try(xc_context *ctx, uint32_t space, const cdisasm_arc_form *form, uint32_t columns, const xa_statement *s, uint32_t alts, uint8_t *bytes,
-                  uint32_t *length, bool *unresolved)
+static int xa_try(xc_context *ctx, uint32_t space, const cdisasm_arc_form *form, uint32_t columns, const xa_statement *s, uint32_t alts,
+                  uint32_t aux_places, uint8_t *bytes, uint32_t *length, bool *unresolved)
 {
     const cdisasm_arc_template *t = &cdisasm_arc_templates()[form->template_id];
     const uint16_t *list = cdisasm_arc_operand_lists() + t->operand_first;
@@ -587,7 +588,7 @@ static int xa_try(xc_context *ctx, uint32_t space, const cdisasm_arc_form *form,
         const cdisasm_arc_operand_desc *d = &cdisasm_arc_operand_descs()[list[i]];
         uint32_t alt = (alts >> i) & 1u;
         uint32_t target = (d->kind == CDISASM_ARC_OPK_IMM && !d->base && t->comment_base >= 2u && d->expr == t->comment_expr) ? t->comment_base : 0u;
-        int r = xa_operand(ctx, column, d, s->atoms[i], alt, target, &st, &want[i], unresolved);
+        int r = xa_operand(ctx, column, d, s->atoms[i], alt, target, d->aux || ((aux_places >> i) & 1u), &st, &want[i], unresolved);
         if (r <= 0) return r;
         if (((d->kind == CDISASM_ARC_OPK_REG || d->kind == CDISASM_ARC_OPK_PAIR) && alt) || (d->kind == CDISASM_ARC_OPK_IMM && xa_expr_uses_limm(d->expr))) uses_limm = 1;
     }
@@ -650,7 +651,7 @@ static uint32_t xa_cpu_columns(cdisasm_arc_cpu_id cpu)
 int xc_encode_arc(xc_context *ctx, const char *word, const char *text)
 {
     xa_statement s;
-    uint32_t columns, pass, best_length = 0xFFu, name_known = 0, best_prefer = 0;
+    uint32_t columns, pass, best_length = 0xFFu, name_known = 0, best_prefer = 0, aux_places = 0;
     int best_exact = 0, failed = 0;
     /* an operand that does not evaluate in one form (a register-pair or auxiliary register name read
      * as a symbol) must not hide the form that takes it */
@@ -664,6 +665,23 @@ int xc_encode_arc(xc_context *ctx, const char *word, const char *text)
     if (!xa_parse(word, text, &s)) return xc_error(ctx, "invalid ARC statement (too many operands or suffixes)");
     columns = xa_cpu_columns(ctx->processor);
     memset(best, 0, sizeof(best));
+    /* The operand places that take an auxiliary register name in some form of this statement. The forms of one
+     * instruction are split by value ranges and not every range prints names: a name read as a number in one form
+     * and as an undefined symbol in another would give a short encoding in the early passes and the long one in
+     * the last ("layout changed"), e.g. aex.nv r12,[jli_base]. */
+    for (pass = 0; pass < 2u; ++pass) {
+        uint32_t space = cdisasm_arc_cpu_space(ctx->processor, pass == 0u);
+        const cdisasm_arc_form *forms = cdisasm_arc_forms(space);
+        uint32_t f, i, count = cdisasm_arc_form_count(space);
+        for (f = 0; f < count; ++f) {
+            const cdisasm_arc_template *t;
+            if (!forms[f].template_id || !(forms[f].columns & columns)) continue;
+            t = &templates[forms[f].template_id];
+            if (t->operand_count != s.atom_count || strcmp(cdisasm_arc_string(t->name), s.name) || strcmp(cdisasm_arc_string(t->shape), s.shape)) continue;
+            for (i = 0; i < t->operand_count; ++i)
+                if (cdisasm_arc_operand_descs()[cdisasm_arc_operand_lists()[t->operand_first + i]].aux) aux_places |= 1u << i;
+        }
+    }
     for (pass = 0; pass < 2u; ++pass) {
         /* 16-bit forms first: of equal length the first form found is kept */
         uint32_t space = cdisasm_arc_cpu_space(ctx->processor, pass == 0u);
@@ -692,7 +710,7 @@ int xc_encode_arc(xc_context *ctx, const char *word, const char *text)
                 int r;
                 if (alts & ~limm_places) continue;
                 memset(bytes, 0, sizeof(bytes));
-                r = xa_try(ctx, space, &forms[f], columns, &s, alts, bytes, &length, &unresolved);
+                r = xa_try(ctx, space, &forms[f], columns, &s, alts, aux_places, bytes, &length, &unresolved);
                 if (r < 0) {
                     failed = 1;
                     continue;
@@ -737,9 +755,17 @@ int xc_encode_arc(xc_context *ctx, const char *word, const char *text)
     return xc_error(ctx, "ARC support is disabled in this xxasm build (it needs cdisasm with USE_ARCH_ARC and USE_DISASM_FORMAT)");
 }
 
+/* Only the encoder is missing: data directives, labels and expressions do not need it, so a source without ARC
+ * instructions still assembles (xxasm lists the ARC processors in this build, and one of them may be the default).
+ * With XXASM_ENABLE_ARC off no ARC processor is listed and an ARC processor ID is refused. */
 int xc_arc_processor_valid(xc_context *ctx)
 {
+#if XXASM_ENABLE_ARC
+    if (ctx->mode > 1u) return xc_error(ctx, "ARC mode must be 0 (little-endian) or 1 (big-endian)");
+    return 1;
+#else
     return xc_error(ctx, "ARC support is disabled in this xxasm build (it needs cdisasm with USE_ARCH_ARC and USE_DISASM_FORMAT)");
+#endif
 }
 
 #endif

@@ -62,6 +62,12 @@ covers.
   two bits cleared (`pcl`); objdump prints the displacement and the target
   as a comment (`b 16 ;0x1010`), `CDISASM_ARC_FLAG_TARGET` /
   `branch_target` hold the target.
+- Returns (`CDISASM_ARC_FLAG_RETURN`): `rtie`; a jump (`j`, `jcc`, `j_s`,
+  with any of `.d`, `.f` and a condition, never `jl`, `bi`, `bih`) through
+  `blink`, through the interrupt link register `ilink` (r29: ilink1 of
+  ARCompact, ilink of ARCv2) and, on ARCompact only, through `r30`
+  (ilink2; objdump prints `r30`, on ARCv2 it is a general register);
+  `leave_s` with `pcl` in its list (it ends with `j [blink]`).
 - Auxiliary register names (`lr r1,[status32]`) per core, as objdump has
   them for the values 0..0x1FFF and 0xFFFFF000..0xFFFFFFFF.
 
@@ -105,28 +111,28 @@ option pair probed on EM).
 ## Checks
 
 All against GNU objdump (GNU Binutils) 2.47.20260726 (`all-objdump`), run
-on the final table (the last table change after these runs touched only the
-assembler's preference column; the decode columns of `arc_forms.txt` were
-compared and are the same).
+on the final table (the differential runs and the tests were repeated after
+the review added the NPS-400 cells listed below).
 
 - Learning audit (`tools/arc/arc_refine.py`): every cell of the two 32-bit
   trees is sampled again (random members, the special register codes
   60..63 in every register field and pair of fields, long immediates that
   are auxiliary register numbers, the words GNU as emits and their one-bit
   neighbours) and a counterexample splits the cell; the run ends after two
-  clean audits. Last audits: ARCompact about 896,000 samples each, ARCv2
-  about 734,000 each, no counterexample.
+  clean audits. Last audits: ARCompact about 751,000 samples each (after
+  the review repair; about 896,000 before it), ARCv2 about 734,000 each,
+  no counterexample.
 - Differential (`tools/validation/arc_objdump_diff.py`), text, length and
   the "guessed class" warning compared, a third of the inputs at an address
   that is 2 modulo 4:
 
   | Run | Configurations | Inputs | Unexplained |
   |---|---|---|---|
-  | little-endian, `--random 100000 --per-form 8 --tails 2 --guess` | 30 (5 cores, every single feature, 7 feature sets) | 6,378,676 | 0 |
-  | big-endian (`--be`), `--random 20000 --per-form 2 --tails 1 --guess` | 30 | 2,154,164 | 0 |
-  | `-M hex` (`--hex`), `--random 20000 --per-form 2 --tails 1` | 30 | 2,154,164 | 0 |
-  | addresses near 0xfffff000 (`--high`), same sizes | 30 | 2,154,164 | 0 |
-  | 8 more feature sets (`em+dsp+fpus`, `em+fpus+fpuda`, `hs+dsp+fpud`, `hs+fpus+fpud`, `hs+dsp+spfp+dpfp`, `arc700+spfp+dpfp`, `arc700+nps400+dpfp`, `em+quarkse_em+dsp`), `--guess` | 8 | 575,792 | 0 |
+  | little-endian, `--random 100000 --per-form 8 --tails 2 --guess` | 30 (5 cores, every single feature, 7 feature sets) | 6,379,828 | 0 |
+  | big-endian (`--be`), `--random 20000 --per-form 2 --tails 1 --guess` | 30 | 2,154,452 | 0 |
+  | `-M hex` (`--hex`), `--random 20000 --per-form 2 --tails 1` | 30 | 2,154,452 | 0 |
+  | addresses near 0xfffff000 (`--high`), same sizes | 30 | 2,154,452 | 0 |
+  | 8 more feature sets (`em+dsp+fpus`, `em+fpus+fpuda`, `hs+dsp+fpud`, `hs+fpus+fpud`, `hs+dsp+spfp+dpfp`, `arc700+spfp+dpfp`, `arc700+nps400+dpfp`, `em+quarkse_em+dsp`), `--guess` | 8 | 575,864 | 0 |
 
   Every run holds, per configuration, all 16-bit instruction halfwords
   (each with random long-immediate tails), the random 32-bit words with a
@@ -141,21 +147,37 @@ compared and are the same).
   sub-opcode, every load / store mode combination, every condition code
   of the branch formats, every 12-bit and every named auxiliary register
   of `lr` / `sr`, every form with each bit flipped, the NPS-400 48/64-bit
-  forms bit by bit, and every value pair of two register fields in every
-  sub-opcode cell: 89.5 million inputs in 84 runs (the 5 cores, every
-  single feature, every pair of features, both byte orders, addresses
-  around 2^31 and just below 2^32) on the table before the repair, then
-  the repaired table again (see the review report for the counts). They
-  found three NPS-400 groups objdump decodes for ARC700 that the sampled
-  table did not have: `jobget` / `jobget.cl` (a fixed register field),
-  `schd.rw` / `.rd` / `.wft[.ie1|.ie2|.ie12]` (zero-operand sub-opcodes)
-  and the `cp16` / `cp32` forms with `[xa:...]`. They were added with
-  `arc_refine.py --words` (the counterexample words) and `arc_export.py`;
-  nothing else differed, in ARCv2 nothing at all.
+  forms bit by bit; then every value pair of two register fields in every
+  sub-opcode cell and, for the NPS-400 major opcodes, every value of bits
+  20..0. 89.5 million inputs in 84 runs (the 5 cores, every single
+  feature, every pair of features, both byte orders, addresses around
+  2^31 and just below 2^32) on the table as sampled, and 185 million more
+  in the pair and bit sweeps. ARC600, ARC601 and ARCv2 (EM, HS): no
+  difference. ARC700 / NPS-400: five groups that objdump decodes and the
+  sampled table did not have: `jobget` / `jobget.cl` (a fixed register
+  field), `schd.rw` / `.rd` / `.wft[.ie1|.ie2|.ie12]` (zero-operand
+  sub-opcodes), `cp16` / `cp32` with `[xa:...]`, `cp32` with `[jid:...]`
+  and `exc[.di][.f] r,r,[...]` (two fields that must be equal). They were
+  added with `arc_refine.py --words` (the counterexample words; two more
+  clean audits each time) and `arc_export.py`, and the sweeps were run
+  again on the result: no difference.
+- Exhaustive sweep of the 32-bit words (review follow-up, 2026-12-26;
+  little-endian, addresses from 0x10000): every word of the 32-bit major
+  opcodes against objdump, text and length. ARC700 + NPS-400
+  (`cpu=arc700,nps400`): majors 0..11, 1,610,612,736 words. ARCv2 HS with
+  DSP and both FPUs (`cpu=hs,dsp,fpus,fpud`): majors 0..7, 1,073,741,824
+  words. The words are disassembled back to back, so an instruction with
+  a long immediate or NPS-400 tail takes the following words as its
+  operand; the words that take one (13,309,249 and 7,051,405) and the
+  words they covered were disassembled once more, each padded with two
+  `nop_s` (long immediate 0x78e078e0): 101,641,858 and 14,102,809 slots.
+  No difference in either column, and no form to add. The other columns
+  (ARC600/601, EM, the single features) and the 16-bit words (all
+  65,536, in the differential runs) were not swept this way.
 - `cdisasm/tests/test_arc.c`: 449 objdump-checked vectors (all cores, the
   extensions, both byte orders, long immediates, delay slots, 2-modulo-4
   addresses), the CPU id / mode / flag rules, truncated input, the review
-  regressions: 1,470 checks.
+  regressions, the return rule: 1,632 checks.
 - `ctest -R cdisasm_arc_objdump_differential` runs the differential with
   `--random 30000 --per-form 4 --tails 1` when `all-objdump` is found.
 
@@ -214,27 +236,30 @@ What objdump prints, which is also arc-elf-as's syntax:
 - `tests/test_arc.c`: 444 statements whose bytes come from the objdump
   vectors (the bytes GNU as emits for them where as takes the statement),
   labels, both byte orders, data directives, errors, values wider than
-  32 bits, the NPS-400 statements added by the review: 511 checks.
+  32 bits, the NPS-400 statements added by the review, auxiliary register names
+  in the conditional `aex` forms: 545 checks.
 - `tests/test_arc_catalog.c` (`xxasm_arc_catalog_audit`): for every form,
   decodable members of the form are formatted by cdisasm, assembled by
-  xxasm and decoded again. With `--samples 4`: 4,858 of 4,858 forms
-  reached, 19,428 statements, 12,594 the same bytes, 6,834 other bytes that
+  xxasm and decoded again. With `--samples 4`: 4,865 of 4,865 forms
+  reached, 19,456 statements, 12,648 the same bytes, 6,808 other bytes that
   decode to the same statement (numbers compared by value), 0 gaps, 0
   mismatches. (The ctest run uses the default sample count.)
 - GNU as (`arc-elf-as` 2.47.20260726, `tools/arc/arc_gas_xcheck.py` on the
   statements of that catalog run; as is tried with each `-mcpu` of the
-  core's family). Of 19,384 statements:
+  core's family). Of 19,456 statements (run again on the final table):
 
   | Class | Count | Meaning |
   |---|---|---|
-  | same | 17,030 | as emits xxasm's bytes |
-  | as-equivalent | 216 | other bytes; objdump prints both as the statement |
+  | same | 17,047 | as emits xxasm's bytes |
+  | as-equivalent | 238 | other bytes; objdump prints both as the statement |
   | as-longer | 11 | `rflt b,c,u6` on ARC700: as takes the long-immediate form, xxasm the 4-byte form |
-  | as-other | 153 | objdump prints as's bytes as another statement than the one given (below) |
-  | as-reloc | 129 | as leaves a relocation; not compared |
-  | as-rejects | 1,845 | objdump prints the statement, as refuses it (below) |
+  | as-other | 142 | objdump prints as's bytes as another statement than the one given (below) |
+  | as-reloc | 156 | as leaves a relocation; not compared |
+  | as-rejects | 1,862 | objdump prints the statement, as refuses it (below) |
 
-  as-other, by cause: 109 static-prediction suffixes (as and objdump do not
+  as-other, by cause (counted on the 153 of the run before the review; the
+  sample of each form moved when forms were added, the causes are the
+  same): 109 static-prediction suffixes (as and objdump do not
   agree on the `.t`/`.nt` bit of `brcc`/`bbit0`/`bbit1` on ARCv2, and as
   accepts and drops `.nt` on `j`, `jl`, `bl`, `lp` and other instructions
   where objdump prints it for a condition-field value); 23 statements
@@ -245,11 +270,11 @@ What objdump prints, which is also arc-elf-as's syntax:
   to no destination as `prefetch`/`prealloc`, `bnt 0` as `b 0`). In all
   of them xxasm's bytes are the ones objdump prints back as the statement.
 
-  as-rejects, by message: odd register for a 64-bit pair operand 1,372
-  (objdump prints the odd codes too), "inappropriate arguments" 239,
-  "not supported for target" 112 (`arc700` 89, `em` 23), `lp_count` as
-  destination 45, internal errors of as 39, a register that must be
-  `pcl`/`blink` 19, flag mismatch 9, syntax error 8, other 2.
+  as-rejects, by message: odd register for a 64-bit pair operand 1,373
+  (objdump prints the odd codes too), "inappropriate arguments" 256,
+  "not supported for target" 116 (`arc700` 99, `em` 17), `lp_count` as
+  destination 41, internal errors of as 37, a register that must be
+  `pcl`/`blink` 19, flag mismatch 8, syntax error 8, other 4.
 
   Where equal encodings exist, xxasm takes the form as emits: the words of
   `tools/data/arc/arc_gas_words.txt` (as output for every mnemonic with a
@@ -265,24 +290,37 @@ What objdump prints, which is also arc-elf-as's syntax:
   Cases of this kind that were found and are handled: the NPS-400
   `mov3b`/`mov3bcl` printing of `mov4b`/`mov4bcl` (when two fields are
   equal), auxiliary register names for long immediates, and the NPS-400
-  `jobget`, `schd` and `cp16`/`cp32 [xa:...]` cells found by the targeted
-  probes of the review.
+  `jobget`, `schd`, `exc` and `cp16`/`cp32 [xa:...]`/`[jid:...]` cells found
+  by the targeted probes of the review.
 - cdisasm follows objdump, also where objdump is lenient: field values it
   prints are decoded (odd registers for 64-bit pairs, `lp_count`
   destinations), extension instructions are decoded without their option
   (`CDISASM_ARC_FLAG_GUESSED`), and ARC601 decodes exactly as ARC600.
   There is no per-instruction core validation beyond objdump's.
-- Feature sets: every single feature and 15 sets of several were compared;
+- Feature sets: every single feature, every pair of features of a core
+  (targeted probes) and 15 sets of several (differential) were compared;
   the other combinations follow the same selection rule but were not run.
 - Only the built-in instruction, register and auxiliary register names:
   extensions described in an ELF's `.arcextmap` section are not read.
+- An auxiliary register name is a name only where an instruction takes one
+  (`lr`, `sr`, `aex`); elsewhere it is an ordinary symbol. In those
+  operands the built-in name wins over a label of the same name
+  (`count0`, `debug`, `control0` ... cannot be used as labels there).
+- An operand value no form takes gives the general message "invalid
+  operands or not available on this ARC processor"; xxasm does not say
+  which operand is out of range or what the range is.
+- With a cdisasm that was built without its format layer
+  (`USE_DISASM_FORMAT=OFF`) the ARC processors are still listed and data
+  directives assemble, but every ARC instruction is refused with "ARC
+  support is disabled in this xxasm build": the encoder compares candidate
+  encodings by their text.
 - xxasm emits no relocations and does not relax: an operand must evaluate
   at assembly time. It takes the syntax objdump prints; as spellings
   objdump does not print (`push blink` for `push_s blink`, `%r0`,
   `@symbol` operators) are refused.
 - xxasm does not check that an instruction is legal in a delay slot, and
   it accepts every statement cdisasm prints, so also those as refuses.
-- For 216 of the sampled statements as chooses another encoding that
+- For 238 of the sampled statements as chooses another encoding that
   prints the same (its choice depends on operand values in ways the rank
   column does not express), e.g. `ld_s r0,[sp,0x4]`.
 - The as cross check covers the processors the catalog test assembles

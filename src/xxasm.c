@@ -116,6 +116,26 @@ static int xc_af_prime(const char *begin, const char *quote)
 static int xc_strip_comment(xc_context *ctx, char *text)
 {
     const char *begin = text;
+#if XXASM_USE_FCODE
+    if (XC_IS_FCODE(ctx)) {
+        /* FCode: a comment starts at a ';' that begins a word, a string at a
+         * '"' that begins a word (token names hold both: b(;), b(")). */
+        int word_start = 1;
+        for (; *text; ++text) {
+            if (word_start && *text == ';') {
+                *text = 0;
+                return 1;
+            }
+            if (word_start && *text == '"') {
+                for (++text; *text && *text != '"'; ++text)
+                    if (*text == '\\' && text[1]) ++text;
+                if (!*text) return xc_error(ctx, "unterminated string");
+            }
+            word_start = isspace((unsigned char)*text) || *text == ',';
+        }
+        return 1;
+    }
+#endif
 #if XXASM_USE_LUAU
     if (XC_IS_LUAU(ctx)) {
         /* Luau listings quote string annotations without escapes ("['a;b']"):
@@ -687,6 +707,15 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
             }
         }
         if (xc_name_first(*body)) {
+#if XXASM_ENABLE_M32C
+            /* M16C / M32C "mov.b:g": a format suffix of the mnemonic, not a label */
+            if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32C) {
+                char *suffix = body;
+                while (xc_name_char(*suffix)) ++suffix;
+                if (*suffix == ':' && suffix[1] && strchr("gqszGQSZ", suffix[1]) && (!suffix[2] || isspace((unsigned char)suffix[2])))
+                    name_end = suffix + 2;
+            }
+#endif
             while (xc_name_char(*name_end)) ++name_end;
             if (*name_end == ':' && !(CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HEXAGON && isdigit((unsigned char)name_end[1]))) {
                 if (line.symbol != SIZE_MAX) {
@@ -961,6 +990,15 @@ static int xc_processor_valid(xc_context *ctx)
 #if XXASM_USE_ZMACHINE
     if (XC_IS_ZMACHINE(ctx)) return xc_zmachine_processor_valid(ctx);
 #endif
+#if XXASM_USE_AML
+    if (XC_IS_AML(ctx)) return xc_aml_processor_valid(ctx);
+#endif
+#if XXASM_USE_FCODE
+    if (XC_IS_FCODE(ctx)) return xc_fcode_processor_valid(ctx);
+#endif
+#if XXASM_USE_IFR
+    if (XC_IS_IFR(ctx)) return xc_ifr_processor_valid(ctx);
+#endif
 #if XXASM_USE_XLM
     if (XC_IS_XLM(ctx)) return xc_xlm_processor_valid(ctx);
 #endif
@@ -1057,6 +1095,26 @@ static int xc_processor_valid(xc_context *ctx)
         return xc_xtensa_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z8000) {
         return xc_z8000_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARC) {
+        return xc_arc_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_CSKY) {
+        return xc_csky_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32C) {
+        return xc_m32c_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MICROBLAZE) {
+        return xc_microblaze_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_OR1K) {
+        return xc_or1k_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S12Z) {
+        return xc_s12z_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC4X) {
+        return xc_tic4x_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC54X) {
+        return xc_tic54x_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC6X) {
+        return xc_tic6x_processor_valid(ctx);
+    } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XGATE) {
+        return xc_xgate_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
         return xc_m680x_processor_valid(ctx);
     } else if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z80) {
@@ -1481,6 +1539,136 @@ static const xc_named_processor xc_processors[] = {
     {"z8000", CDISASM_CPU_GROUP_Z8000 | 1u, 0, 0, 0, 1, NULL},
     {"z8k", CDISASM_CPU_GROUP_Z8000 | 1u, 0, 0, 0, 1, NULL},
 #endif
+#if XXASM_ENABLE_ARC
+    {"arc600", CDISASM_CPU_GROUP_ARC | 0u, 0, 0, 0, 0, "Synopsys ARC600 (ARCompact)"},
+    {"arc600eb", CDISASM_CPU_GROUP_ARC | 0u, 1, 0, 0, 1, "Synopsys ARC600 (ARCompact), big-endian"},
+    {"arc601", CDISASM_CPU_GROUP_ARC | 1u, 0, 0, 0, 0, "Synopsys ARC601 (ARCompact)"},
+    {"arc601eb", CDISASM_CPU_GROUP_ARC | 1u, 1, 0, 0, 1, "Synopsys ARC601 (ARCompact), big-endian"},
+    {"arc700", CDISASM_CPU_GROUP_ARC | 2u, 0, 0, 0, 0, "Synopsys ARC700 (ARCompact)"},
+    {"arc700-spfp", CDISASM_CPU_GROUP_ARC | 0x22u, 0, 0, 0, 0, "Synopsys ARC700 (ARCompact) + spfp"},
+    {"arc700-dpfp", CDISASM_CPU_GROUP_ARC | 0x42u, 0, 0, 0, 0, "Synopsys ARC700 (ARCompact) + dpfp"},
+    {"arc700-quarkse", CDISASM_CPU_GROUP_ARC | 0x82u, 0, 0, 0, 0, "Synopsys ARC700 (ARCompact) + quarkse"},
+    {"arc700-nps400", CDISASM_CPU_GROUP_ARC | 0x802u, 0, 0, 0, 0, "Synopsys ARC700 (ARCompact) + nps400"},
+    {"arc700eb", CDISASM_CPU_GROUP_ARC | 2u, 1, 0, 0, 1, "Synopsys ARC700 (ARCompact), big-endian"},
+    {"arc700eb-spfp", CDISASM_CPU_GROUP_ARC | 0x22u, 1, 0, 0, 1, "Synopsys ARC700 (ARCompact) + spfp, big-endian"},
+    {"arc700eb-dpfp", CDISASM_CPU_GROUP_ARC | 0x42u, 1, 0, 0, 1, "Synopsys ARC700 (ARCompact) + dpfp, big-endian"},
+    {"arc700eb-quarkse", CDISASM_CPU_GROUP_ARC | 0x82u, 1, 0, 0, 1, "Synopsys ARC700 (ARCompact) + quarkse, big-endian"},
+    {"arc700eb-nps400", CDISASM_CPU_GROUP_ARC | 0x802u, 1, 0, 0, 1, "Synopsys ARC700 (ARCompact) + nps400, big-endian"},
+    {"arcem", CDISASM_CPU_GROUP_ARC | 3u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2)"},
+    {"arcem-dsp", CDISASM_CPU_GROUP_ARC | 0x13u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + dsp"},
+    {"arcem-spfp", CDISASM_CPU_GROUP_ARC | 0x23u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + spfp"},
+    {"arcem-dpfp", CDISASM_CPU_GROUP_ARC | 0x43u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + dpfp"},
+    {"arcem-quarkse", CDISASM_CPU_GROUP_ARC | 0x83u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + quarkse"},
+    {"arcem-fpuda", CDISASM_CPU_GROUP_ARC | 0x103u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + fpuda"},
+    {"arcem-fpus", CDISASM_CPU_GROUP_ARC | 0x203u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + fpus"},
+    {"arcem-fpud", CDISASM_CPU_GROUP_ARC | 0x403u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + fpud"},
+    {"arcemeb", CDISASM_CPU_GROUP_ARC | 3u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2), big-endian"},
+    {"arcemeb-dsp", CDISASM_CPU_GROUP_ARC | 0x13u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + dsp, big-endian"},
+    {"arcemeb-spfp", CDISASM_CPU_GROUP_ARC | 0x23u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + spfp, big-endian"},
+    {"arcemeb-dpfp", CDISASM_CPU_GROUP_ARC | 0x43u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + dpfp, big-endian"},
+    {"arcemeb-quarkse", CDISASM_CPU_GROUP_ARC | 0x83u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + quarkse, big-endian"},
+    {"arcemeb-fpuda", CDISASM_CPU_GROUP_ARC | 0x103u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + fpuda, big-endian"},
+    {"arcemeb-fpus", CDISASM_CPU_GROUP_ARC | 0x203u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + fpus, big-endian"},
+    {"arcemeb-fpud", CDISASM_CPU_GROUP_ARC | 0x403u, 1, 0, 0, 1, "Synopsys ARC EM (ARCv2) + fpud, big-endian"},
+    {"archs", CDISASM_CPU_GROUP_ARC | 4u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2)"},
+    {"archs-dsp", CDISASM_CPU_GROUP_ARC | 0x14u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + dsp"},
+    {"archs-spfp", CDISASM_CPU_GROUP_ARC | 0x24u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + spfp"},
+    {"archs-dpfp", CDISASM_CPU_GROUP_ARC | 0x44u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + dpfp"},
+    {"archs-quarkse", CDISASM_CPU_GROUP_ARC | 0x84u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + quarkse"},
+    {"archs-fpuda", CDISASM_CPU_GROUP_ARC | 0x104u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpuda"},
+    {"archs-fpus", CDISASM_CPU_GROUP_ARC | 0x204u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpus"},
+    {"archs-fpud", CDISASM_CPU_GROUP_ARC | 0x404u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpud"},
+    {"archseb", CDISASM_CPU_GROUP_ARC | 4u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2), big-endian"},
+    {"archseb-dsp", CDISASM_CPU_GROUP_ARC | 0x14u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + dsp, big-endian"},
+    {"archseb-spfp", CDISASM_CPU_GROUP_ARC | 0x24u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + spfp, big-endian"},
+    {"archseb-dpfp", CDISASM_CPU_GROUP_ARC | 0x44u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + dpfp, big-endian"},
+    {"archseb-quarkse", CDISASM_CPU_GROUP_ARC | 0x84u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + quarkse, big-endian"},
+    {"archseb-fpuda", CDISASM_CPU_GROUP_ARC | 0x104u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + fpuda, big-endian"},
+    {"archseb-fpus", CDISASM_CPU_GROUP_ARC | 0x204u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + fpus, big-endian"},
+    {"archseb-fpud", CDISASM_CPU_GROUP_ARC | 0x404u, 1, 0, 0, 1, "Synopsys ARC HS (ARCv2) + fpud, big-endian"},
+    {"nps400", CDISASM_CPU_GROUP_ARC | 0x802u, 0, 0, 0, 0, NULL},
+    {"arcem-dsp-fpus", CDISASM_CPU_GROUP_ARC | 0x213u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + dsp + fpus"},
+    {"arcem-fpus-fpuda", CDISASM_CPU_GROUP_ARC | 0x303u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + fpus + fpuda"},
+    {"archs-dsp-fpud", CDISASM_CPU_GROUP_ARC | 0x614u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + dsp + fpus + fpud"},
+    {"archs-fpud", CDISASM_CPU_GROUP_ARC | 0x604u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpus + fpud"},
+#endif
+#if XXASM_ENABLE_CSKY
+    {"ck510", CDISASM_CPU_GROUP_CSKY | 0u, 0, 0, 0, 0, "C-SKY CK510 (V1), little-endian"},
+    {"ck610", CDISASM_CPU_GROUP_CSKY | 1u, 0, 0, 0, 0, "C-SKY CK610 (V1), little-endian"},
+    {"ck801", CDISASM_CPU_GROUP_CSKY | 2u, 0, 0, 0, 0, "C-SKY CK801, little-endian"},
+    {"ck802", CDISASM_CPU_GROUP_CSKY | 3u, 0, 0, 0, 0, "C-SKY CK802, little-endian"},
+    {"ck803", CDISASM_CPU_GROUP_CSKY | 4u, 0, 0, 0, 0, "C-SKY CK803, little-endian"},
+    {"ck807", CDISASM_CPU_GROUP_CSKY | 5u, 0, 0, 0, 0, "C-SKY CK807, little-endian"},
+    {"ck810", CDISASM_CPU_GROUP_CSKY | 6u, 0, 0, 0, 0, "C-SKY CK810, little-endian"},
+    {"ck860", CDISASM_CPU_GROUP_CSKY | 7u, 0, 0, 0, 0, "C-SKY CK860, little-endian"},
+    {"ck510be", CDISASM_CPU_GROUP_CSKY | 0u, 1, 0, 0, 1, "C-SKY CK510 (V1), big-endian"},
+    {"ck610be", CDISASM_CPU_GROUP_CSKY | 1u, 1, 0, 0, 1, "C-SKY CK610 (V1), big-endian"},
+    {"ck801be", CDISASM_CPU_GROUP_CSKY | 2u, 1, 0, 0, 1, "C-SKY CK801, big-endian"},
+    {"ck802be", CDISASM_CPU_GROUP_CSKY | 3u, 1, 0, 0, 1, "C-SKY CK802, big-endian"},
+    {"ck803be", CDISASM_CPU_GROUP_CSKY | 4u, 1, 0, 0, 1, "C-SKY CK803, big-endian"},
+    {"ck807be", CDISASM_CPU_GROUP_CSKY | 5u, 1, 0, 0, 1, "C-SKY CK807, big-endian"},
+    {"ck810be", CDISASM_CPU_GROUP_CSKY | 6u, 1, 0, 0, 1, "C-SKY CK810, big-endian"},
+    {"ck860be", CDISASM_CPU_GROUP_CSKY | 7u, 1, 0, 0, 1, "C-SKY CK860, big-endian"},
+#endif
+#if XXASM_ENABLE_M32C
+    {"m16c", CDISASM_CPU_GROUP_M32C | 0u, 0, 0, 0, 0, "Renesas M16C (M16C/60 series; R8C)"},
+    {"m32c", CDISASM_CPU_GROUP_M32C | 1u, 0, 0, 0, 0, "Renesas M32C (M32C/80 series)"},
+#endif
+#if XXASM_ENABLE_MICROBLAZE
+    {"microblaze", CDISASM_CPU_GROUP_MICROBLAZE | 0u, 0, 0, 0, 1, "Xilinx MicroBlaze (big-endian)"},
+    {"microblazeel", CDISASM_CPU_GROUP_MICROBLAZE | 0u, 1, 0, 0, 0, "Xilinx MicroBlaze (little-endian)"},
+#endif
+#if XXASM_ENABLE_OR1K
+    {"or1k", CDISASM_CPU_GROUP_OR1K | 0u, 0, 0, 0, 1, "OpenRISC 1000 (ORBIS32, ORFPX32/64; delay slot)"},
+    {"or1knd", CDISASM_CPU_GROUP_OR1K | 1u, 0, 0, 0, 1, "OpenRISC 1000 without delay slot"},
+#endif
+#if XXASM_ENABLE_S12Z
+    {"s12z", CDISASM_CPU_GROUP_S12Z | 0u, 0, 0, 0, 1, "NXP S12Z (CPU12Z)"},
+    {"cpu12z", CDISASM_CPU_GROUP_S12Z | 0u, 0, 0, 0, 1, NULL},
+#endif
+#if XXASM_ENABLE_TIC4X
+    {"tms320c3x", CDISASM_CPU_GROUP_TIC4X | 0u, 0, 0, 0, 0, "TI TMS320C3x (little-endian words, as objdump -b binary)"},
+    {"c3x", CDISASM_CPU_GROUP_TIC4X | 0u, 0, 0, 0, 0, NULL},
+    {"tms320c3xbe", CDISASM_CPU_GROUP_TIC4X | 0u, 1, 0, 0, 1, "TI TMS320C3x (big-endian words)"},
+    {"tms320c4x", CDISASM_CPU_GROUP_TIC4X | 1u, 0, 0, 0, 0, "TI TMS320C4x (little-endian words, as objdump -b binary)"},
+    {"c4x", CDISASM_CPU_GROUP_TIC4X | 1u, 0, 0, 0, 0, NULL},
+    {"tic4x", CDISASM_CPU_GROUP_TIC4X | 1u, 0, 0, 0, 0, NULL},
+    {"tms320c4xbe", CDISASM_CPU_GROUP_TIC4X | 1u, 1, 0, 0, 1, "TI TMS320C4x (big-endian words)"},
+    {"tms320c30", CDISASM_CPU_GROUP_TIC4X | 2u, 0, 0, 0, 1, "TI TMS320C30, objdump -m tms320c30 syntax (big-endian words)"},
+    {"c30", CDISASM_CPU_GROUP_TIC4X | 2u, 0, 0, 0, 1, NULL},
+    {"tic30", CDISASM_CPU_GROUP_TIC4X | 2u, 0, 0, 0, 1, NULL},
+    {"tms320c30le", CDISASM_CPU_GROUP_TIC4X | 2u, 1, 0, 0, 0, "TI TMS320C30, objdump -m tms320c30 syntax (little-endian words)"},
+#endif
+#if XXASM_ENABLE_TIC54X
+    {"tms320c54x", CDISASM_CPU_GROUP_TIC54X | 0u, 0, 0, 0, 0, "TI TMS320C54x (little-endian words, as objdump -b binary)"},
+    {"c54x", CDISASM_CPU_GROUP_TIC54X | 0u, 0, 0, 0, 0, NULL},
+    {"tic54x", CDISASM_CPU_GROUP_TIC54X | 0u, 0, 0, 0, 0, NULL},
+    {"tms320c54xbe", CDISASM_CPU_GROUP_TIC54X | 0u, 1, 0, 0, 1, "TI TMS320C54x (big-endian words)"},
+#endif
+#if XXASM_ENABLE_TIC6X
+    {"tic6x", CDISASM_CPU_GROUP_TIC6X | 5u, 0, 0, 0, 0, "TI TMS320C674x (little-endian)"},
+    {"c62x", CDISASM_CPU_GROUP_TIC6X | 0u, 0, 0, 0, 0, "TI TMS320C62x (little-endian)"},
+    {"c64x", CDISASM_CPU_GROUP_TIC6X | 1u, 0, 0, 0, 0, "TI TMS320C64x (little-endian)"},
+    {"c64x+", CDISASM_CPU_GROUP_TIC6X | 2u, 0, 0, 0, 0, "TI TMS320C64x+ (little-endian)"},
+    {"c64xp", CDISASM_CPU_GROUP_TIC6X | 2u, 0, 0, 0, 0, "TI TMS320C64x+ (little-endian)"},
+    {"c67x", CDISASM_CPU_GROUP_TIC6X | 3u, 0, 0, 0, 0, "TI TMS320C67x (little-endian)"},
+    {"c67xp", CDISASM_CPU_GROUP_TIC6X | 4u, 0, 0, 0, 0, "TI TMS320C67x+ (little-endian)"},
+    {"c67x+", CDISASM_CPU_GROUP_TIC6X | 4u, 0, 0, 0, 0, "TI TMS320C67x+ (little-endian)"},
+    {"c674x", CDISASM_CPU_GROUP_TIC6X | 5u, 0, 0, 0, 0, "TI TMS320C674x (little-endian)"},
+    {"tic6xbe", CDISASM_CPU_GROUP_TIC6X | 5u, 1, 0, 0, 1, "TI TMS320C674x (big-endian)"},
+    {"c62xbe", CDISASM_CPU_GROUP_TIC6X | 0u, 1, 0, 0, 1, "TI TMS320C62x (big-endian)"},
+    {"c64xbe", CDISASM_CPU_GROUP_TIC6X | 1u, 1, 0, 0, 1, "TI TMS320C64x (big-endian)"},
+    {"c64x+be", CDISASM_CPU_GROUP_TIC6X | 2u, 1, 0, 0, 1, "TI TMS320C64x+ (big-endian)"},
+    {"c64xpbe", CDISASM_CPU_GROUP_TIC6X | 2u, 1, 0, 0, 1, "TI TMS320C64x+ (big-endian)"},
+    {"c67xbe", CDISASM_CPU_GROUP_TIC6X | 3u, 1, 0, 0, 1, "TI TMS320C67x (big-endian)"},
+    {"c67xpbe", CDISASM_CPU_GROUP_TIC6X | 4u, 1, 0, 0, 1, "TI TMS320C67x+ (big-endian)"},
+    {"c67x+be", CDISASM_CPU_GROUP_TIC6X | 4u, 1, 0, 0, 1, "TI TMS320C67x+ (big-endian)"},
+    {"c674xbe", CDISASM_CPU_GROUP_TIC6X | 5u, 1, 0, 0, 1, "TI TMS320C674x (big-endian)"},
+#endif
+#if XXASM_ENABLE_XGATE
+    {"xgate", CDISASM_CPU_GROUP_XGATE | 0u, 0, 0, 0, 1, "NXP XGATE"},
+    {"m9s12xg", CDISASM_CPU_GROUP_XGATE | 0u, 0, 0, 0, 1, NULL},
+#endif
 #if XXASM_ENABLE_IA64
     {"ia64", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
     {"ia64-sdm23", CDISASM_CPU_GROUP_IA64, 64, 0, 0, 0, "Intel IA-64 SDM 2.3 architecture"},
@@ -1768,6 +1956,18 @@ static const xc_named_processor xc_processors[] = {
 #if XXASM_USE_XLM
     {"xlm", XXASM_PROCESSOR_XLM, 8, 0, 0, 0, "Excel 4.0 macro formula tokens (BIFF8)"},
 #endif
+#if XXASM_USE_IFR
+    {"ifr", XXASM_PROCESSOR_IFR(0), 0, 0, 0, 0, "UEFI HII IFR opcodes (forms package)"},
+#endif
+#if XXASM_USE_FCODE
+    {"fcode", XXASM_PROCESSOR_FCODE(0), 0, 0, 0, 0, "Open Firmware FCode (IEEE 1275), 16-bit branch offsets"},
+    {"fcode16", XXASM_PROCESSOR_FCODE(0), 0, 0, 0, 0, NULL},
+    {"fcode8", XXASM_PROCESSOR_FCODE(1), 1, 0, 0, 0, "Open Firmware FCode, 8-bit branch offsets (after version1)"},
+#endif
+#if XXASM_USE_AML
+    {"aml", XXASM_PROCESSOR_AML(0), 0, 0, 0, 0, "ACPI Machine Language (ACPI 6.5 definition blocks)"},
+    {"acpi", XXASM_PROCESSOR_AML(0), 0, 0, 0, 0, NULL},
+#endif
 #if XXASM_USE_ZMACHINE
     {"zmachine", XXASM_PROCESSOR_ZMACHINE(5), 5, 0, 0, 0, "Z-machine code, story file version 5 (Inform default)"},
     {"zmachine1", XXASM_PROCESSOR_ZMACHINE(1), 1, 0, 0, 0, "Z-machine code, story file version 1"},
@@ -1968,6 +2168,15 @@ static void xc_select_processor(xc_context *ctx, const xc_named_processor *named
                        (endian < 0 ? named->big != 0 : endian != 0)) ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_SPU ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_M680X ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_XGATE ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_TIC6X && (named->mode & 1u)) ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_TIC54X && (named->mode & 1u)) ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_TIC4X && (((named->processor & 0xFFFFu) == 2u) != ((named->mode & 1u) != 0u))) ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_S12Z ||
+                      CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_OR1K ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MICROBLAZE && !(named->mode & 1u)) ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_CSKY && (named->mode & 1u)) ||
+                      (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_ARC && (named->mode & 1u)) ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_Z8000 ||
                       (CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_RX && (named->mode & 1u)) ||
                       CDISASM_CPU_GROUP_OF(named->processor) == CDISASM_CPU_GROUP_MCS51 ||
@@ -2061,6 +2270,15 @@ static int xc_processor(xc_context *ctx, char *text)
             ctx->big_endian = (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC && (ctx->processor & 0xFFFFu) != 8u && !(ctx->mode & 0x100u)) ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XGATE ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC6X && (ctx->mode & 1u)) ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC54X && (ctx->mode & 1u)) ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC4X && (((ctx->processor & 0xFFFFu) == 2u) != ((ctx->mode & 1u) != 0u))) ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S12Z ||
+                              CDISASM_CPU_GROUP_OR1K == CDISASM_CPU_GROUP_OF(ctx->processor) ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MICROBLAZE && !(ctx->mode & 1u)) ||
+                              (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_CSKY && (ctx->mode & 1u)) ||
+                              (CDISASM_CPU_GROUP_ARC == CDISASM_CPU_GROUP_OF(ctx->processor) && (ctx->mode & 1u)) ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_Z8000 ||
                               (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_RX && (ctx->mode & 1u)) ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MCS51 ||
@@ -2691,6 +2909,39 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         return ok;
     }
 #endif
+#if XXASM_USE_AML
+    if (XC_IS_AML(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_aml(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_FCODE
+    if (XC_IS_FCODE(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_fcode(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
+#if XXASM_USE_IFR
+    if (XC_IS_IFR(ctx)) {
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        int ok;
+        if (!xc_encode_ifr(ctx, word, text, &bytes, &size)) return 0;
+        ok = xc_append(ctx, bytes, size);
+        xx_mem_free(bytes);
+        return ok;
+    }
+#endif
 #if XXASM_USE_XLM
     if (XC_IS_XLM(ctx)) {
         uint8_t *bytes = NULL;
@@ -2890,6 +3141,54 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
         instruction.mnemonic = word;
         instruction.count = (size_t)count;
         if (!xc_z8000_processor_valid(ctx) || !xc_encode_z8000(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_ARC) {
+        if (!xc_arc_processor_valid(ctx) || !xc_encode_arc(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_CSKY) {
+        if (!xc_csky_processor_valid(ctx) || !xc_encode_csky(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32C) {
+        if (!xc_m32c_processor_valid(ctx) || !xc_encode_m32c(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MICROBLAZE) {
+        if (!xc_microblaze_processor_valid(ctx) || !xc_encode_microblaze(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_OR1K) {
+        if (!xc_or1k_processor_valid(ctx) || !xc_encode_or1k(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S12Z) {
+        int count = xc_split(text, instruction.operands, 8);
+        if (count < 0) return xc_error(ctx, "invalid S12Z operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_s12z_processor_valid(ctx) || !xc_encode_s12z(ctx, &instruction)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC4X) {
+        if (!xc_tic4x_processor_valid(ctx) || !xc_encode_tic4x(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC54X) {
+        if (!xc_tic54x_processor_valid(ctx) || !xc_encode_tic54x(ctx, word, text)) return 0;
+        return xc_append(ctx, ctx->bytes, ctx->size);
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_TIC6X) {
+        if (!xc_tic6x_processor_valid(ctx) || !xc_encode_tic6x(ctx, word, text)) return 0;
+        return ctx->size ? xc_append(ctx, ctx->bytes, ctx->size) : 1;
+    }
+    if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_XGATE) {
+        int count = xc_split(text, instruction.operands, 4);
+        if (count < 0) return xc_error(ctx, "invalid XGATE operands (unbalanced syntax or too many operands)");
+        instruction.mnemonic = word;
+        instruction.count = (size_t)count;
+        if (!xc_xgate_processor_valid(ctx) || !xc_encode_xgate(ctx, &instruction)) return 0;
         return xc_append(ctx, ctx->bytes, ctx->size);
     }
     if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X) {
@@ -3143,12 +3442,49 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
     return xc_error(ctx, "processor backend is disabled");
 }
 
+/* TMS320C6000 `||`: sets the p-bit (bit 0) of the byte `back` bytes before the output position. */
+int xc_tic6x_set_parallel(xc_context *ctx, size_t back)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    if (!back || program->offset < back) return xc_error(ctx, "'||' needs an instruction right before it");
+    if (ctx->final) program->output[program->offset - back] |= 1u;
+    return 1;
+}
+
+/* TMS320C6000 big-endian compact pair: the second instruction of a word is its high half, the two
+   bytes that the first instruction reserved right before the output position. */
+int xc_tic6x_set_high_half(xc_context *ctx, uint16_t bits)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    if (program->offset < 2) return xc_error(ctx, "the second compact instruction of the word is missing");
+    if (ctx->final) {
+        program->output[program->offset - 2] = (uint8_t)(bits >> 8);
+        program->output[program->offset - 1] = (uint8_t)bits;
+    }
+    return 1;
+}
+
 int xc_ia64_patch_stop(xc_context *ctx)
 {
     xc_program *program = (xc_program *)ctx->user;
     if (program->offset < 16) return xc_error(ctx, "missing preceding IA-64 bundle");
     if (ctx->final) program->output[program->offset - 16] |= 1u;
     return 1;
+}
+
+/* Is name a label (a symbol bound to the location counter, not an `equ` constant)?
+ * Used by the TI DSP backends, whose addresses count words while labels count bytes. */
+int xc_symbol_is_label(xc_context *ctx, const char *name);
+int xc_symbol_is_label(xc_context *ctx, const char *name)
+{
+    xc_program *program = (xc_program *)ctx->user;
+    size_t index, line;
+    for (index = 0; index < program->symbol_count; ++index) {
+        if (strcmp(program->symbols[index].name, name)) continue;
+        for (line = 0; line < program->count; ++line)
+            if (program->lines[line].symbol == index) return !program->lines[line].equ;
+    }
+    return 0;
 }
 
 int xc_symbol_declared(xc_context *ctx, const char *name)
@@ -3213,6 +3549,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     program->origin = program->options.origin;
     program->org_seen = false;
     program->changed = false;
+    xc_tic6x_reset(ctx);
     ctx->pc = program->origin;
     ctx->processor = program->options.processor;
     ctx->mode = program->options.mode;
@@ -3289,6 +3626,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
 #if XXASM_USE_LLVMBC
     if (!xc_llvmbc_finish(ctx)) return 0;
 #endif
+    if (!xc_tic6x_finish(ctx)) return 0;
     return 1;
 }
 
@@ -3586,6 +3924,9 @@ const char *xxasm_processor_name(size_t index, const char **description)
 int xxasm_has_vbpcode(void) { return XXASM_USE_VBPCODE; }
 int xxasm_has_vbapcode(void) { return XXASM_USE_VBAPCODE; }
 int xxasm_has_xlm(void) { return XXASM_USE_XLM; }
+int xxasm_has_ifr(void) { return XXASM_USE_IFR; }
+int xxasm_has_fcode(void) { return XXASM_USE_FCODE; }
+int xxasm_has_aml(void) { return XXASM_USE_AML; }
 int xxasm_has_zmachine(void) { return XXASM_USE_ZMACHINE; }
 int xxasm_has_truetype(void) { return XXASM_USE_TRUETYPE; }
 int xxasm_has_tcl(void) { return XXASM_USE_TCL; }
@@ -3633,6 +3974,16 @@ int xc_vb_target(xc_context *ctx, const char *text, uint64_t *value)
 }
 
 int xxasm_has_ia64(void) { return XXASM_ENABLE_IA64; }
+int xxasm_has_xgate(void) { return XXASM_ENABLE_XGATE; }
+int xxasm_has_tic6x(void) { return XXASM_ENABLE_TIC6X; }
+int xxasm_has_tic54x(void) { return XXASM_ENABLE_TIC54X; }
+int xxasm_has_tic4x(void) { return XXASM_ENABLE_TIC4X; }
+int xxasm_has_s12z(void) { return XXASM_ENABLE_S12Z; }
+int xxasm_has_or1k(void) { return XXASM_ENABLE_OR1K; }
+int xxasm_has_microblaze(void) { return XXASM_ENABLE_MICROBLAZE; }
+int xxasm_has_m32c(void) { return XXASM_ENABLE_M32C; }
+int xxasm_has_csky(void) { return XXASM_ENABLE_CSKY; }
+int xxasm_has_arc(void) { return XXASM_ENABLE_ARC; }
 int xxasm_has_z8000(void) { return XXASM_ENABLE_Z8000; }
 int xxasm_has_xtensa(void) { return XXASM_ENABLE_XTENSA; }
 int xxasm_has_xcore(void) { return XXASM_ENABLE_XCORE; }

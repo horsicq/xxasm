@@ -74,6 +74,66 @@
 #ifndef XXASM_ENABLE_IA64
 # define XXASM_ENABLE_IA64 @XXASM_CONFIG_ENABLE_IA64@
 #endif
+#if defined(XXASM_ENABLE_XGATE) && XXASM_ENABLE_XGATE != @XXASM_CONFIG_ENABLE_XGATE@
+# error "XXASM_ENABLE_XGATE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_XGATE
+# define XXASM_ENABLE_XGATE @XXASM_CONFIG_ENABLE_XGATE@
+#endif
+#if defined(XXASM_ENABLE_TIC6X) && XXASM_ENABLE_TIC6X != @XXASM_CONFIG_ENABLE_TIC6X@
+# error "XXASM_ENABLE_TIC6X does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_TIC6X
+# define XXASM_ENABLE_TIC6X @XXASM_CONFIG_ENABLE_TIC6X@
+#endif
+#if defined(XXASM_ENABLE_TIC54X) && XXASM_ENABLE_TIC54X != @XXASM_CONFIG_ENABLE_TIC54X@
+# error "XXASM_ENABLE_TIC54X does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_TIC54X
+# define XXASM_ENABLE_TIC54X @XXASM_CONFIG_ENABLE_TIC54X@
+#endif
+#if defined(XXASM_ENABLE_TIC4X) && XXASM_ENABLE_TIC4X != @XXASM_CONFIG_ENABLE_TIC4X@
+# error "XXASM_ENABLE_TIC4X does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_TIC4X
+# define XXASM_ENABLE_TIC4X @XXASM_CONFIG_ENABLE_TIC4X@
+#endif
+#if defined(XXASM_ENABLE_S12Z) && XXASM_ENABLE_S12Z != @XXASM_CONFIG_ENABLE_S12Z@
+# error "XXASM_ENABLE_S12Z does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_S12Z
+# define XXASM_ENABLE_S12Z @XXASM_CONFIG_ENABLE_S12Z@
+#endif
+#if defined(XXASM_ENABLE_OR1K) && XXASM_ENABLE_OR1K != @XXASM_CONFIG_ENABLE_OR1K@
+# error "XXASM_ENABLE_OR1K does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_OR1K
+# define XXASM_ENABLE_OR1K @XXASM_CONFIG_ENABLE_OR1K@
+#endif
+#if defined(XXASM_ENABLE_MICROBLAZE) && XXASM_ENABLE_MICROBLAZE != @XXASM_CONFIG_ENABLE_MICROBLAZE@
+# error "XXASM_ENABLE_MICROBLAZE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_MICROBLAZE
+# define XXASM_ENABLE_MICROBLAZE @XXASM_CONFIG_ENABLE_MICROBLAZE@
+#endif
+#if defined(XXASM_ENABLE_M32C) && XXASM_ENABLE_M32C != @XXASM_CONFIG_ENABLE_M32C@
+# error "XXASM_ENABLE_M32C does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_M32C
+# define XXASM_ENABLE_M32C @XXASM_CONFIG_ENABLE_M32C@
+#endif
+#if defined(XXASM_ENABLE_CSKY) && XXASM_ENABLE_CSKY != @XXASM_CONFIG_ENABLE_CSKY@
+# error "XXASM_ENABLE_CSKY does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_CSKY
+# define XXASM_ENABLE_CSKY @XXASM_CONFIG_ENABLE_CSKY@
+#endif
+#if defined(XXASM_ENABLE_ARC) && XXASM_ENABLE_ARC != @XXASM_CONFIG_ENABLE_ARC@
+# error "XXASM_ENABLE_ARC does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_ENABLE_ARC
+# define XXASM_ENABLE_ARC @XXASM_CONFIG_ENABLE_ARC@
+#endif
 #if defined(XXASM_ENABLE_Z8000) && XXASM_ENABLE_Z8000 != @XXASM_CONFIG_ENABLE_Z8000@
 # error "XXASM_ENABLE_Z8000 does not match the xxasm library configuration"
 #endif
@@ -260,6 +320,24 @@
 #endif
 #ifndef XXASM_USE_XLM
 # define XXASM_USE_XLM @XXASM_CONFIG_USE_XLM@
+#endif
+#if defined(XXASM_USE_IFR) && XXASM_USE_IFR != @XXASM_CONFIG_USE_IFR@
+# error "XXASM_USE_IFR does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_IFR
+# define XXASM_USE_IFR @XXASM_CONFIG_USE_IFR@
+#endif
+#if defined(XXASM_USE_FCODE) && XXASM_USE_FCODE != @XXASM_CONFIG_USE_FCODE@
+# error "XXASM_USE_FCODE does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_FCODE
+# define XXASM_USE_FCODE @XXASM_CONFIG_USE_FCODE@
+#endif
+#if defined(XXASM_USE_AML) && XXASM_USE_AML != @XXASM_CONFIG_USE_AML@
+# error "XXASM_USE_AML does not match the xxasm library configuration"
+#endif
+#ifndef XXASM_USE_AML
+# define XXASM_USE_AML @XXASM_CONFIG_USE_AML@
 #endif
 #if defined(XXASM_USE_ZMACHINE) && XXASM_USE_ZMACHINE != @XXASM_CONFIG_USE_ZMACHINE@
 # error "XXASM_USE_ZMACHINE does not match the xxasm library configuration"

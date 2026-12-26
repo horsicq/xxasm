@@ -69,6 +69,16 @@ struct xc_context {
     uint32_t mos65xx_state;       /* Architecture-local NATIVE/M16/X16 bits0/1/2. */
     uint32_t spu_features_remove;  /* SPU dpcompare/mfc source restrictions. */
     uint32_t m68k_features_remove; /* `fpu off` / `pmmu off` (M68K). */
+    uint32_t tic6x_header;             /* TMS320C6000: header declared for the fetch packet at tic6x_packet, 0 = none */
+    uint64_t tic6x_packet;
+    uint64_t tic6x_end;                /* TMS320C6000: address after the last instruction (for `||`) */
+    uint8_t tic6x_prev, tic6x_prev_p;  /* TMS320C6000: last instruction: 1 a 32-bit word, 2 compact; its header p-bit */
+    uint8_t tic6x_back;                /* TMS320C6000: bytes from tic6x_end back to the byte with the word's p-bit */
+    uint8_t tic6x_ii;                  /* TMS320C6000: iteration interval of the last SPLOOP */
+    uint8_t tic6x_half;                /* TMS320C6000 big-endian: the first compact instruction of a word is assembled (bits in tic6x_low) */
+    uint16_t tic6x_low;
+    uint64_t microblaze_imm_end;       /* MicroBlaze: address after the last instruction (dead `imm` warning) */
+    bool microblaze_imm_pending;       /* MicroBlaze: that instruction was an explicit `imm` statement */
     void *llvmbc_state;            /* LLVM bitstream assembler state (xxasm_llvmbc.c). */
     bool hexagon_open;                 /* Hexagon: inside `{ ... }` */
     size_t hexagon_length, hexagon_count; /* Hexagon: buffered packet text, instruction count */
@@ -107,6 +117,15 @@ int xc_vbapcode_processor_valid(xc_context *ctx);
 #define XC_IS_XLM(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x80002000))
 int xc_encode_xlm(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
 int xc_xlm_processor_valid(xc_context *ctx);
+#define XC_IS_IFR(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001F000))
+int xc_encode_ifr(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_ifr_processor_valid(xc_context *ctx);
+#define XC_IS_FCODE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001E000))
+int xc_encode_fcode(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_fcode_processor_valid(xc_context *ctx);
+#define XC_IS_AML(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001D000))
+int xc_encode_aml(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
+int xc_aml_processor_valid(xc_context *ctx);
 #define XC_IS_ZMACHINE(ctx) (((ctx)->processor & UINT32_C(0xFFFFF000)) == UINT32_C(0x8001A000))
 int xc_encode_zmachine(xc_context *ctx, const char *name, char *text, uint8_t **bytes, size_t *size);
 int xc_zmachine_processor_valid(xc_context *ctx);
@@ -230,6 +249,30 @@ int xc_m680x_directive(xc_context *ctx, const char *word, const char *text);
 int xc_encode_z80(xc_context *ctx, const xc_instruction *instruction);
 int xc_z80_processor_valid(xc_context *ctx);
 int xc_z80_directive(xc_context *ctx, const char *word, const char *text);
+int xc_encode_xgate(xc_context *ctx, const xc_instruction *instruction);
+int xc_xgate_processor_valid(xc_context *ctx);
+int xc_encode_tic6x(xc_context *ctx, const char *word, const char *text);
+int xc_tic6x_processor_valid(xc_context *ctx);
+void xc_tic6x_reset(xc_context *ctx);
+int xc_tic6x_finish(xc_context *ctx);
+int xc_tic6x_set_parallel(xc_context *ctx, size_t back);
+int xc_tic6x_set_high_half(xc_context *ctx, uint16_t bits);
+int xc_encode_tic54x(xc_context *ctx, const char *word, const char *text);
+int xc_tic54x_processor_valid(xc_context *ctx);
+int xc_encode_tic4x(xc_context *ctx, const char *word, const char *text);
+int xc_tic4x_processor_valid(xc_context *ctx);
+int xc_encode_s12z(xc_context *ctx, const xc_instruction *instruction);
+int xc_s12z_processor_valid(xc_context *ctx);
+int xc_encode_or1k(xc_context *ctx, const char *word, const char *text);
+int xc_or1k_processor_valid(xc_context *ctx);
+int xc_encode_microblaze(xc_context *ctx, const char *word, const char *text);
+int xc_microblaze_processor_valid(xc_context *ctx);
+int xc_encode_m32c(xc_context *ctx, const char *word, const char *text);
+int xc_m32c_processor_valid(xc_context *ctx);
+int xc_encode_csky(xc_context *ctx, const char *word, const char *text);
+int xc_csky_processor_valid(xc_context *ctx);
+int xc_encode_arc(xc_context *ctx, const char *word, const char *text);
+int xc_arc_processor_valid(xc_context *ctx);
 int xc_encode_z8000(xc_context *ctx, const xc_instruction *instruction);
 int xc_z8000_processor_valid(xc_context *ctx);
 int xc_encode_xtensa(xc_context *ctx, const xc_instruction *instruction);

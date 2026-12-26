@@ -26,6 +26,12 @@
 #define XXASM_PROCESSOR_VBAPCODE(mode) (UINT32_C(0x80001000) | (uint32_t)(mode))
 /* Excel 4.0 macro (XLM) formula tokens: 0x80002000 | the xxbyte XLM mode. */
 #define XXASM_PROCESSOR_XLM UINT32_C(0x80002008)
+/* UEFI HII IFR (forms package opcode) decoder: 0x8001F000 | the xxbyte IFR mode. */
+#define XXASM_PROCESSOR_IFR(mode) (UINT32_C(0x8001F000) | (uint32_t)(mode))
+/* Open Firmware FCode (IEEE 1275) decoder: 0x8001E000 | the xxbyte FCODE mode. */
+#define XXASM_PROCESSOR_FCODE(mode) (UINT32_C(0x8001E000) | (uint32_t)(mode))
+/* ACPI Machine Language (AML) decoder: 0x8001D000 | the xxbyte AML mode. */
+#define XXASM_PROCESSOR_AML(mode) (UINT32_C(0x8001D000) | (uint32_t)(mode))
 /* Z-machine story file code decoder: 0x8001A000 | the xxbyte ZMACHINE mode. */
 #define XXASM_PROCESSOR_ZMACHINE(mode) (UINT32_C(0x8001A000) | (uint32_t)(mode))
 /* TrueType hinting instruction decoder: 0x80010000 | the xxbyte TRUETYPE mode. */
@@ -85,6 +91,9 @@ extern "C" {
 XXASM_API int xxasm_has_vbpcode(void);
 XXASM_API int xxasm_has_vbapcode(void);
 XXASM_API int xxasm_has_xlm(void);
+XXASM_API int xxasm_has_ifr(void);
+XXASM_API int xxasm_has_fcode(void);
+XXASM_API int xxasm_has_aml(void);
 XXASM_API int xxasm_has_zmachine(void);
 XXASM_API int xxasm_has_truetype(void);
 XXASM_API int xxasm_has_tcl(void);
@@ -229,6 +238,16 @@ XXASM_API int xxasm_has_mos65xx(void);
 XXASM_API int xxasm_has_z80(void);
 XXASM_API int xxasm_has_m680x(void);
 XXASM_API int xxasm_has_ia64(void);
+XXASM_API int xxasm_has_xgate(void);
+XXASM_API int xxasm_has_tic6x(void);
+XXASM_API int xxasm_has_tic54x(void);
+XXASM_API int xxasm_has_tic4x(void);
+XXASM_API int xxasm_has_s12z(void);
+XXASM_API int xxasm_has_or1k(void);
+XXASM_API int xxasm_has_microblaze(void);
+XXASM_API int xxasm_has_m32c(void);
+XXASM_API int xxasm_has_csky(void);
+XXASM_API int xxasm_has_arc(void);
 XXASM_API int xxasm_has_z8000(void);
 XXASM_API int xxasm_has_xtensa(void);
 XXASM_API int xxasm_has_xcore(void);

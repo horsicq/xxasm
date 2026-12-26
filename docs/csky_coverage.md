@@ -244,7 +244,7 @@ Not done (xxasm encodes exactly the instruction the text names):
 
 Every cell: sample words -> cdisasm text -> xxasm -> compare.
 
-`csky catalog: 1993 cells, 1993 sampled, pass 11590 (245 with a size suffix), equivalent 368, gaps 0, mismatches 0`
+`csky catalog: 1997 cells, 1997 sampled, pass 11613 (249 with a size suffix), equivalent 369, gaps 0, mismatches 0`
 
 "Equivalent" are other words that print the same text (a field that two
 operands share, e.g. register ranges; cells of two ISA flags with the same
