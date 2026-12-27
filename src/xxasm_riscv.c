@@ -34,7 +34,7 @@ typedef struct xr_operand {
     uint64_t value;  /* IMM/MEM value, VTYPE */
     bool unresolved;
     bool has_offset; /* MEM: written offset (else 0) */
-    char name[24];   /* NAME: csr, rounding mode, fence set, fli constant, ... */
+    char name[24];   /* Special spelling, retained also for declared IMM symbols. */
     char text[XR_TEXT];
 } xr_operand;
 
@@ -177,6 +177,12 @@ static int xr_parse(xc_context *ctx, const char *source, xr_operand *op)
         xr_lower(lower);
         if (strlen(lower) < sizeof(op->name) && xr_is_name(lower)) {
             xr_copy(op->name, sizeof(op->name), lower);
+            /* A word can name both a source symbol and a special operand.
+             * Keep both interpretations until the form supplies its role. */
+            if (xc_symbol_declared(ctx, op->text)) {
+                op->kind = XR_IMM;
+                return xr_value(ctx, op->text, &op->value, &op->unresolved);
+            }
             op->kind = XR_NAME;
             return 1;
         }
@@ -340,7 +346,7 @@ static int xr_encode_operand(xc_context *ctx, xr_build *b, const cdisasm_riscv_f
             return 1;
         case CDISASM_RISCV_OP_LIT: {
             static const int regs[6] = {2, -1, 0, 0, 1, 5};
-            if (spec->aux == CDISASM_RISCV_LIT_RTZ) return op->kind == XR_NAME && !strcmp(op->name, "rtz");
+            if (spec->aux == CDISASM_RISCV_LIT_RTZ) return !strcmp(op->name, "rtz");
             if (spec->aux < 6 && regs[spec->aux] >= 0) return (op->kind == XR_X || op->kind == XR_V) && op->reg == regs[spec->aux];
             return 0;
         }
@@ -382,19 +388,24 @@ static int xr_encode_operand(xc_context *ctx, xr_build *b, const cdisasm_riscv_f
             return xr_put_immediate(&b->word, spec, offset, true, false);
         }
         case CDISASM_RISCV_OP_CSR: {
-            int code = op->kind == XR_NAME ? xr_csr_number(op->name, b->xlen) : op->kind == XR_IMM ? (op->unresolved ? 0 : (int)op->value) : -1;
-            if (code < 0 || code > 0xfff || (op->kind == XR_IMM && op->value > 0xfff)) return 0;
+            int code = op->name[0] ? xr_csr_number(op->name, b->xlen) : -1;
+            if (code < 0 && op->kind == XR_IMM) {
+                if (!op->unresolved && op->value > 0xfff) return 0;
+                code = op->unresolved ? 0 : (int)op->value;
+            }
+            if (code < 0 || code > 0xfff) return 0;
             xr_scatter(&b->word, spec, (uint64_t)code);
             return 1;
         }
         case CDISASM_RISCV_OP_RM: {
-            int mode = op->kind == XR_NAME ? xr_rounding(op->name) : -1;
+            int mode = op->name[0] ? xr_rounding(op->name) : -1;
             if (mode < 0) return 0;
             xr_scatter(&b->word, spec, (uint64_t)mode);
             return 1;
         }
         case CDISASM_RISCV_OP_FENCE: {
-            int set = op->kind == XR_NAME ? xr_fence_set(op->name) : op->kind == XR_IMM && !op->value ? 0 : -1;
+            int set = op->name[0] ? xr_fence_set(op->name) : -1;
+            if (set < 0 && op->kind == XR_IMM && !op->value) set = 0;
             if (set < 0) return 0;
             xr_scatter(&b->word, spec, (uint64_t)set);
             return 1;
@@ -836,6 +847,7 @@ static int xr_statement(xc_context *ctx, const char *mnemonic, xr_operand *ops, 
     if ((!strcmp(name, "la") || !strcmp(name, "lla") || !strcmp(name, "call") || !strcmp(name, "tail")) && count >= 1) {
         /* auipc + addi / jalr with a PC-relative split of target - pc. */
         const xr_operand *target = &ops[count - 1];
+        if (target->kind != XR_IMM) return xc_error(ctx, "%s: expected a target expression", name);
         uint64_t pc = ctx->pc + ctx->size;
         int64_t offset = target->unresolved ? 0 : (int64_t)(target->value - pc);
         int64_t lo = (int64_t)(((int64_t)((uint64_t)offset << 52)) >> 52);

@@ -431,6 +431,8 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
         *value = byte;
     } else if (isdigit((unsigned char)ch)) {
         unsigned base = 10;
+        const char *suffix;
+        bool hex_suffix;
         *value = 0;
         start = expr->cursor;
         while (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') ++expr->cursor;
@@ -482,7 +484,15 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
                 goto postfix;
             }
         }
-        if (end - start > 2 && start[0] == '0') {
+        /* A NASM hex suffix makes the leading B a hex digit (0BEEFh),
+         * rather than the beginning of a binary radix prefix. */
+        suffix = end;
+        if (suffix > start && tolower((unsigned char)suffix[-1]) == 'u') --suffix;
+        hex_suffix = suffix > start + 1 && tolower((unsigned char)suffix[-1]) == 'h';
+        if (hex_suffix) {
+            base = 16;
+            end = suffix - 1;
+        } else if (end - start > 2 && start[0] == '0') {
             switch (tolower((unsigned char)start[1])) {
                 case 'x':
                     base = 16;
@@ -501,12 +511,9 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
         }
         /* C-style unsigned suffixes occur in radare's x86 assembly corpus.
          * They change the type of a constant, not its encoded bit pattern. */
-        if (end > start && tolower((unsigned char)end[-1]) == 'u') --end;
+        if (!hex_suffix && end > start && tolower((unsigned char)end[-1]) == 'u') --end;
         if (base == 10 && end > start + 1) {
-            if (tolower((unsigned char)end[-1]) == 'h') {
-                base = 16;
-                --end;
-            } else if (tolower((unsigned char)end[-1]) == 'b') {
+            if (tolower((unsigned char)end[-1]) == 'b') {
                 base = 2;
                 --end;
             }

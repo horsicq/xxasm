@@ -27,22 +27,22 @@ With the existing sibling `../xxfclib` and `../cdisasm` directories:
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel 4
-ctest --test-dir build -C Release --output-on-failure
 build/Release/xxasm.exe examples/x86.asm -o example.bin --hex
 ```
 
 For other C11 toolchains, select the appropriate CMake generator. There is no
 Qt, C++, Python, NASM, Keystone or external assembler runtime dependency.
 
-Targets are `xxasm::xxasm`, `xxasm_cli` (executable name `xxasm`) and
-`xxasm_tests`. Options:
+Targets are `xxasm::xxasm` and `xxasm_cli` (executable name `xxasm`).
+Regression targets require the development test sources; `xxasm_tests` is
+included when those tests and the x86 or ARM backend are enabled. Options:
 
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `BUILD_SHARED_LIBS` | OFF | Shared xxasm library instead of static |
 | `XXASM_BUILD_CLI` | ON | Build command-line assembler |
 | `XXASM_BUILD_SAMPLES` | ON at top level | Build the simple file-assembly API sample |
-| `XXASM_BUILD_TESTS` | ON at top level | Build regression tests |
+| `XXASM_BUILD_TESTS` | ON at top level when development tests are present; OFF otherwise | Build regression tests from `tests/` |
 | `XXASM_BUILD_CATALOG_TESTS` | OFF | Build the extended cdisasm catalog audit tool |
 | `XXASM_INSTALL` | ON at top level | Install/export CMake package |
 | `XXASM_USE_EXTRA_OPCODES` | ON | Build the additional catalog-based instruction encoders |
@@ -55,7 +55,7 @@ Targets are `xxasm::xxasm`, `xxasm_cli` (executable name `xxasm`) and
 | `XXASM_ENABLE_M680X` | ON | Build the Motorola 6800-family encoder |
 | `XXASM_ENABLE_PPC` | ON | Build the PowerPC encoder using cdisasm's public form table |
 | `XXASM_ENABLE_SPU` | ON | Build the separate SPU encoder using public cdisasm forms |
-| `XXASM_BUILD_PACKAGE_TESTS` | ON in the development tree | Run installed SPU feature/linkage/format matrices |
+| `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run installed SPU feature/linkage/format matrices |
 | `XXASM_XXFCLIB_RUNTIME_ONLY` | ON | Compile original xxfclib runtime sources, avoiding unrelated format readers |
 | `XXASM_USE_SYSTEM_CDISASM` | OFF | Use installed cdisasm package |
 | `XXASM_USE_SYSTEM_XXFCLIB` | OFF | Use installed xxfclib package, if supplied |
@@ -65,6 +65,40 @@ Dependency paths are configurable using `XXASM_CDISASM_SOURCE_DIR` and
 priority. `xxfclib` owns file/memory I/O and allocations. `cdisasm` supplies the
 public CPU IDs and modes, validates target capabilities, and checks each final
 instruction against the selected CPU. Data directives bypass instruction checks.
+
+### Verify an exported source tree
+
+Exported Qt5 source trees omit the development `tests/` directory.
+`XXASM_BUILD_TESTS` defaults to ON only for a top-level build that contains
+`tests/test_xxasm.c`; it defaults to OFF in an exported tree or a subproject.
+Forcing it to ON without the test sources stops configuration with
+`XXASM_BUILD_TESTS is ON but tests/ is absent from this checkout`.
+With the option OFF, CTest has no xxasm regression suite to run.
+
+The checked-in smoke example works without the development test sources:
+
+```powershell
+build/Release/xxasm.exe examples/smoke.asm -o build/smoke.bin --hex
+```
+
+For a single-configuration generator, use `build/xxasm` (or `build/xxasm.exe`
+on Windows) in place of `build/Release/xxasm.exe`. The command must exit
+successfully, print `12 34`, and write exactly those two bytes to
+`build/smoke.bin`. It exercises CLI input and raw-byte output with any enabled
+processor profile. Instruction-encoding regression coverage requires the
+development suite.
+
+### Run the development regression suite
+
+In a development checkout containing the complete `tests/` sources:
+
+```powershell
+cmake -S . -B build-tests -DXXASM_BUILD_TESTS=ON
+cmake --build build-tests --config Release --parallel 4
+ctest --test-dir build-tests -C Release --output-on-failure
+```
+
+### Install
 
 ```powershell
 cmake --install build --config Release --prefix install
@@ -125,6 +159,8 @@ Expressions use unsigned 64-bit arithmetic with wrapping `+ - *`, unsigned `/ %`
 and logical `>>`, unary `+ - ~`, bitwise `& ^ |`, shifts and parentheses.
 Negative integer literals are supported. Integers may be decimal, `0x` hex,
 `0b` binary, `0o` octal, or NASM-style `1234h` / `101b`; underscores are allowed.
+An explicit `h` / `H` suffix selects hexadecimal even when the digits begin
+with `0b` / `0B`: `0BEEFh` is `0xBEEF`, while `0b101` remains binary.
 A plain literal with a leading zero (`010`, `-0953`) follows the processor's
 reference assembler: it is octal for the GNU-as/LLVM targets that read it so
 (ARM, MIPS, M68K, PPC, SPU, IA-64, RISC-V, s390x, LoongArch, SPARC and the
