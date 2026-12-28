@@ -100,12 +100,16 @@ option(XXASM_ENABLE_LOONGARCH "Build the LoongArch assembler backend (requires c
 option(XXASM_ENABLE_S390X "Build the IBM z/Architecture assembler backend (requires cdisasm s390x)" ON)
 option(XXASM_ENABLE_RISCV "Build the RISC-V assembler backend (requires cdisasm RISC-V)" ON)
 set(_xxasm_architectures X86 ARM MIPS M68K PPC SPU MOS65XX Z80 M680X IA64 RISCV S390X LOONGARCH ALPHA AMDGPU AVR CRIS H8300 HEXAGON HPPA LANAI M32R MCS51 MSP430 NS32K PDP11 RL78 RX SH SPARC TRICORE V850 VAX VE XCORE XTENSA Z8000 ARC CSKY M32C MICROBLAZE OR1K S12Z TIC4X TIC54X TIC6X XGATE)
+set(XXASM_CONFIG_NATIVE_VARIANT "")
 foreach(_xxasm_arch IN LISTS _xxasm_architectures)
     if(XXASM_ENABLE_${_xxasm_arch})
         set(XXASM_CONFIG_ENABLE_${_xxasm_arch} 1)
     else()
         set(XXASM_CONFIG_ENABLE_${_xxasm_arch} 0)
     endif()
+    string(TOLOWER "${_xxasm_arch}" _xxasm_arch_lower)
+    string(APPEND XXASM_CONFIG_NATIVE_VARIANT
+        "${_xxasm_arch_lower}=${XXASM_CONFIG_ENABLE_${_xxasm_arch}}\n")
 endforeach()
 if(BUILD_SHARED_LIBS)
     set(XXASM_CONFIG_SHARED 1)
@@ -1596,7 +1600,7 @@ if(XXASM_BUILD_TESTS AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(xxasm_ia64_package PROPERTIES LABELS "ia64;package" TIMEOUT 1200 RUN_SERIAL TRUE)
 endif()
 
-# This package check also works in exported trees without the development suite.
+# These package checks also work in exported trees without the development suite.
 if(XXASM_INSTALL AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
     find_package(Python3 3.6 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
@@ -1606,7 +1610,17 @@ if(XXASM_INSTALL AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
                 "${CMAKE_CURRENT_BINARY_DIR}" --config "$<CONFIG>" --cmake "${CMAKE_COMMAND}")
         set_tests_properties(xxasm_installed_docs PROPERTIES
             LABELS "package;install;docs" RUN_SERIAL TRUE TIMEOUT 360)
+        add_test(NAME xxasm_install_variant
+            COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/test_install_variant.py"
+                --cmake "${CMAKE_COMMAND}" --generator "${CMAKE_GENERATOR}" --compiler "${CMAKE_C_COMPILER}")
+        set_tests_properties(xxasm_install_variant PROPERTIES
+            LABELS "package;install" RUN_SERIAL TRUE TIMEOUT 360)
+        add_test(NAME xxasm_shared_install
+            COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/test_shared_install.py"
+                --cmake "${CMAKE_COMMAND}" --generator "${CMAKE_GENERATOR}" --compiler "${CMAKE_C_COMPILER}")
+        set_tests_properties(xxasm_shared_install PROPERTIES
+            LABELS "package;install;linux" RUN_SERIAL TRUE SKIP_RETURN_CODE 77 TIMEOUT 600)
     else()
-        message(STATUS "Skipping xxasm_installed_docs: Python 3.6+ interpreter not found")
+        message(STATUS "Skipping xxasm package checks: Python 3.6+ interpreter not found")
     endif()
 endif()

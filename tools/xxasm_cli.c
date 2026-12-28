@@ -34,7 +34,7 @@ static void list_processors(void)
     size_t index;
     const char *name, *description;
     for (index = 0; (name = xxasm_processor_name(index, &description)) != NULL; ++index)
-        if (description) printf("  %-18s %s\n", name, description);
+        printf("  %-18s %s\n", name, description ? description : "(no description)");
 }
 
 static void diagnostic(const xxasm_diagnostic *message, void *user)
@@ -118,7 +118,11 @@ int main(int argc, char **argv)
         size_t offset;
         for (offset = 0; offset < result.size; ++offset) printf("%s%02X", offset ? " " : "", result.data[offset]);
         putchar('\n');
-        if (ferror(stdout)) { xxasm_result_free(&result); return 1; }
+        if (fflush(stdout) != 0 || ferror(stdout)) {
+            fprintf(stderr, "Hex output write failed\n");
+            xxasm_result_free(&result);
+            return 1;
+        }
     }
     xxasm_result_free(&result);
     return 0;

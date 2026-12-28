@@ -227,6 +227,8 @@ char *xc_trim(char *text);
 /* Splits top-level commas, respecting strings and []/()/{}, in place.
  * Returns -1 on unbalanced syntax or too many operands. */
 int xc_split(char *text, char **parts, size_t capacity);
+/* Last matching delimiter outside quoted strings, or NULL. */
+const char *xc_last_unquoted(const char *text, const char *delimiters);
 /* Range checks should be deferred while !ctx->final for unresolved layout. */
 int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags);
 int xc_encode_x86(xc_context *ctx, const xc_instruction *instruction);

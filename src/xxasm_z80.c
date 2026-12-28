@@ -59,28 +59,45 @@ int xc_z80_directive(xc_context *ctx, const char *word, const char *text)
     return xc_z80_processor_valid(ctx);
 }
 
-/* Whitespace can surround addressing punctuation and register names. Keeping
+/* Whitespace can surround addressing punctuation and complete register names. Keeping
  * expression text intact preserves character constants and symbol spelling. */
-static int xz_literal(const char *text, const char *literal)
+static int xz_word(char c)
 {
-    for (;;) {
+    return isalnum((unsigned char)c) || c == '_' || c == '\'';
+}
+
+static const char *xz_prefix(const char *text, const char *literal)
+{
+    while (*literal) {
+        size_t length = 1, i;
         while (isspace((unsigned char)*text)) ++text;
         while (isspace((unsigned char)*literal)) ++literal;
-        if (tolower((unsigned char)*text) != tolower((unsigned char)*literal)) return 0;
-        if (!*text) return 1;
-        ++text; ++literal;
+        if (!*literal) break;
+        if (xz_word(*literal)) while (xz_word(literal[length])) ++length;
+        for (i = 0; i < length; ++i)
+            if (tolower((unsigned char)text[i]) != tolower((unsigned char)literal[i])) return NULL;
+        text += length;
+        literal += length;
     }
+    return text;
+}
+
+static int xz_literal(const char *text, const char *literal)
+{
+    text = xz_prefix(text, literal);
+    if (!text) return 0;
+    while (isspace((unsigned char)*text)) ++text;
+    return !*text;
 }
 
 static int xz_unwrap(char **text, const char *prefix, const char *suffix)
 {
     char *p = xc_trim(*text), *end;
+    const char *matched;
     size_t n;
-    for (; *prefix; ++prefix) {
-        while (isspace((unsigned char)*p)) ++p;
-        if (tolower((unsigned char)*p) != tolower((unsigned char)*prefix)) return 0;
-        ++p;
-    }
+    matched = xz_prefix(p, prefix);
+    if (!matched) return 0;
+    p = (char *)matched;
     end = p + strlen(p);
     for (n = strlen(suffix); n; --n) {
         while (end > p && isspace((unsigned char)end[-1])) --end;
@@ -124,7 +141,7 @@ static int xz_operand(xc_context *ctx, const cdisasm_z80_form_operand *op,
         if (!*p) p = (char *)"0";
         else if (*p != '+' && *p != '-') return 0;
     }
-    if (!*p || *p == '#' || strchr(p,',')) return 0;
+    if (!*p || *p == '#' || xc_last_unquoted(p,",")) return 0;
     return xc_eval(ctx,p,value);
 }
 
@@ -244,12 +261,6 @@ int xc_encode_z80(xc_context *ctx, const xc_instruction *insn)
         alternate.operands[0] = (char *)"f";
         insn = &alternate;
     }
-    if (xz_ez80(ctx->processor) &&
-        !strncmp(insn->mnemonic,"tst",3) &&
-        (!insn->mnemonic[3] || insn->mnemonic[3] == '.') && insn->count == 1) {
-        alternate = *insn; alternate.count = 2;
-        alternate.operands[1] = alternate.operands[0]; alternate.operands[0] = (char *)"a"; insn = &alternate;
-    }
     const cdisasm_z80_alias *aliases = cdisasm_z80_aliases();
     char mnemonic[64], *selector;
     uint8_t exact[4] = {0};
@@ -260,6 +271,12 @@ int xc_encode_z80(xc_context *ctx, const xc_instruction *insn)
     if (strlen(insn->mnemonic) >= sizeof(mnemonic)) return xc_error(ctx,"Z80 mnemonic is too long");
     for (i = 0; insn->mnemonic[i]; ++i) mnemonic[i] = (char)tolower((unsigned char)insn->mnemonic[i]);
     mnemonic[i] = 0;
+    if (xz_ez80(ctx->processor) &&
+        !strncmp(mnemonic,"tst",3) &&
+        (!mnemonic[3] || mnemonic[3] == '.') && insn->count == 1) {
+        alternate = *insn; alternate.count = 2;
+        alternate.operands[1] = alternate.operands[0]; alternate.operands[0] = (char *)"a"; insn = &alternate;
+    }
     selector = strchr(mnemonic,'.');
     if (selector && xz_ez80(ctx->processor) && strncmp(selector,".op",3)) {
         char suffix[8], *end = strchr(selector+1,'.');

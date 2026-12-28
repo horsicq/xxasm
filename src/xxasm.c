@@ -44,6 +44,7 @@ typedef struct xc_program {
     size_t capacity;
     size_t offset;
     uint64_t origin;
+    uint64_t motorola_location_reads; /* Accumulates across nested lists and count expressions. */
     bool org_seen;
     bool changed;
 } xc_program;
@@ -101,6 +102,12 @@ static bool xc_name_first(char ch)
 static bool xc_name_char(char ch)
 {
     return xc_name_first(ch) || isdigit((unsigned char)ch);
+}
+
+static bool xc_dot_location(const xc_context *ctx)
+{
+    uint32_t group = CDISASM_CPU_GROUP_OF(ctx->processor);
+    return group == CDISASM_CPU_GROUP_PPC || group == CDISASM_CPU_GROUP_SPU || group == CDISASM_CPU_GROUP_CRIS;
 }
 
 static void xc_parse_processor_context(xc_context *ctx, const char *text);
@@ -261,6 +268,20 @@ int xc_split(char *text, char **parts, size_t capacity)
     return xc_split_impl(text, parts, capacity, 0);
 }
 
+const char *xc_last_unquoted(const char *text, const char *delimiters)
+{
+    const char *last = NULL;
+    char quote = 0;
+    for (; *text; ++text) {
+        if (quote) {
+            if (*text == '\\' && text[1]) ++text;
+            else if (*text == quote) quote = 0;
+        } else if (*text == '\'' || *text == '"') quote = *text;
+        else if (strchr(delimiters, *text)) last = text;
+    }
+    return last;
+}
+
 int xc_emit(xc_context *ctx, uint64_t value, unsigned size)
 {
     unsigned index;
@@ -409,8 +430,8 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
         /* Motorola location counter. */
         ++expr->cursor;
         *value = expr->ctx->pc;
-    } else if (ch == '.' && !xc_name_char(expr->cursor[1]) &&
-               (CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(expr->ctx->processor) == CDISASM_CPU_GROUP_SPU)) {
+        ++program->motorola_location_reads;
+    } else if (ch == '.' && !xc_name_char(expr->cursor[1]) && xc_dot_location(expr->ctx)) {
         ++expr->cursor;
         *value = expr->ctx->pc;
         expr->ctx->location_expression = true;
@@ -432,7 +453,7 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
     } else if (isdigit((unsigned char)ch)) {
         unsigned base = 10;
         const char *suffix;
-        bool hex_suffix;
+        bool hex_suffix, has_digit = false;
         *value = 0;
         start = expr->cursor;
         while (isalnum((unsigned char)*expr->cursor) || *expr->cursor == '_') ++expr->cursor;
@@ -534,9 +555,11 @@ static int xc_expr_atom(xc_expr *expr, uint64_t *value)
             if (*start == '_') continue;
             digit = xc_digit(*start);
             if (digit < 0 || (unsigned)digit >= base) return xc_error(expr->ctx, "invalid number");
+            has_digit = true;
             if (*value > (UINT64_MAX - (unsigned)digit) / base) return xc_error(expr->ctx, "integer literal exceeds 64 bits");
             *value = *value * base + (unsigned)digit;
         }
+        if (!has_digit) return xc_error(expr->ctx, "empty number");
     } else if (ch == '%' && isalpha((unsigned char)expr->cursor[1])) {
         /* MIPS relocation operators, resolved at assembly time. */
         char name[8];
@@ -809,8 +832,17 @@ static int xc_parse(xc_context *ctx, xc_program *program, const char *source)
          * `.equiv sym, value` and `sym = value` become `sym equ value`. */
         {
             char *rest = NULL;
-            if ((!strncmp(body, ".set", 4) || !strncmp(body, ".equ", 4)) && isspace((unsigned char)body[4])) rest = body + 4;
-            else if (!strncmp(body, ".equiv", 6) && isspace((unsigned char)body[6])) rest = body + 6;
+            if (*body == '.') {
+                char directive[7];
+                size_t n = 0;
+                while (n + 1 < sizeof(directive) && body[n] && !isspace((unsigned char)body[n])) {
+                    directive[n] = body[n];
+                    ++n;
+                }
+                directive[n] = 0;
+                if (isspace((unsigned char)body[n]) &&
+                    (xc_equal(directive, ".set") || xc_equal(directive, ".equ") || xc_equal(directive, ".equiv"))) rest = body + n;
+            }
             if (rest) {
                 char *comma = strchr(rest, ',');
                 if (comma) {
@@ -992,7 +1024,7 @@ static int xc_data(xc_context *ctx, char *text, unsigned width, unsigned depth)
             }
         }
         if (dup) {
-            uint64_t repeat;
+            uint64_t repeat, location_reads;
             size_t begin, unit, total;
             char *inner, *copy;
             size_t length;
@@ -1016,6 +1048,7 @@ static int xc_data(xc_context *ctx, char *text, unsigned width, unsigned depth)
             if (repeat > program->options.max_output_size) return xc_error(ctx, "dup count exceeds output limit");
             if (!repeat) continue;
             begin = program->offset;
+            location_reads = program->motorola_location_reads;
             copy = xc_copy_n(inner, strlen(inner));
             if (!copy) return xc_error(ctx, "out of memory");
             if (!xc_data(ctx, copy, width, depth + 1)) {
@@ -1024,11 +1057,10 @@ static int xc_data(xc_context *ctx, char *text, unsigned width, unsigned depth)
             }
             xx_mem_free(copy);
             unit = program->offset - begin;
-            if (unit && repeat > (program->options.max_output_size - begin) / unit) return xc_error(ctx, "dup exceeds output size limit");
-            total = unit * (size_t)repeat;
-            if (!strchr(inner, '$') &&
-                !((CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU) &&
-                  strchr(inner, '.'))) {
+            if (program->motorola_location_reads == location_reads && !strchr(inner, '$') && !(xc_dot_location(ctx) && strchr(inner, '.'))) {
+                /* Only a fixed-size body can be checked as repeat * unit. */
+                if (unit && repeat > (program->options.max_output_size - begin) / unit) return xc_error(ctx, "dup exceeds output size limit");
+                total = unit * (size_t)repeat;
                 if (!xc_grow(ctx, total - unit)) return 0;
                 if (program->output && unit) {
                     size_t done = unit;
@@ -1762,7 +1794,7 @@ static const xc_named_processor xc_processors[] = {
     {"arcem-dsp-fpus", CDISASM_CPU_GROUP_ARC | 0x213u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + dsp + fpus"},
     {"arcem-fpus-fpuda", CDISASM_CPU_GROUP_ARC | 0x303u, 0, 0, 0, 0, "Synopsys ARC EM (ARCv2) + fpus + fpuda"},
     {"archs-dsp-fpud", CDISASM_CPU_GROUP_ARC | 0x614u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + dsp + fpus + fpud"},
-    {"archs-fpud", CDISASM_CPU_GROUP_ARC | 0x604u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpus + fpud"},
+    {"archs-fpus-fpud", CDISASM_CPU_GROUP_ARC | 0x604u, 0, 0, 0, 0, "Synopsys ARC HS (ARCv2) + fpus + fpud"},
 #endif
 #if XXASM_ENABLE_CSKY
     {"ck510", CDISASM_CPU_GROUP_CSKY | 0u, 0, 0, 0, 0, "C-SKY CK510 (V1), little-endian"},
@@ -2329,6 +2361,21 @@ static const xc_named_processor *xc_find_processor(const char *name, int *endian
     return NULL;
 }
 
+static bool xc_mips_default_big_endian(cdisasm_cpu_id processor, uint32_t variant)
+{
+    /* Generic MIPS shares a CPU ID across encodings; named CPUs may have
+     * their own little-endian default. Reuse both from the profile table. */
+    const xc_named_processor *fallback = NULL;
+    size_t index;
+    for (index = 0; xc_processors[index].name; ++index) {
+        const xc_named_processor *named = &xc_processors[index];
+        if (named->processor != processor) continue;
+        if (named->variant == variant) return named->big != 0;
+        if (!fallback) fallback = named;
+    }
+    return !fallback || fallback->big != 0;
+}
+
 static void xc_select_processor(xc_context *ctx, const xc_named_processor *named, int endian)
 {
     ctx->processor = named->processor;
@@ -2438,7 +2485,9 @@ static int xc_processor(xc_context *ctx, char *text)
         ctx->mode = (uint32_t)mode;
         ctx->revision = (uint32_t)revision;
         ctx->variant = (uint32_t)variant;
-        if (CDISASM_CPU_GROUP_OF(ctx->processor) != CDISASM_CPU_GROUP_MIPS)
+        if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_MIPS)
+            ctx->big_endian = xc_mips_default_big_endian(ctx->processor, ctx->variant);
+        else
             ctx->big_endian = (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPARC && (ctx->processor & 0xFFFFu) != 8u && !(ctx->mode & 0x100u)) ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M68K || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_PPC ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SPU || CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M680X ||
@@ -2457,6 +2506,7 @@ static int xc_processor(xc_context *ctx, char *text)
                               (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_M32R && !(ctx->mode & 1u)) ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_LANAI ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_HPPA ||
+                              CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_H8300 ||
                               CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_S390X;
         if (CDISASM_CPU_GROUP_OF(ctx->processor) == CDISASM_CPU_GROUP_SH) ctx->big_endian = (ctx->mode & 0x100u) != 0;
         ctx->m68k_features_remove = 0;
@@ -2586,8 +2636,13 @@ static int xc_gnu_directive(xc_context *ctx, const char *word, char *text, const
     if (xc_equal(word, ".dword") || xc_equal(word, ".quad") || xc_equal(word, ".8byte")) return xc_data(ctx, text, 8, 0);
     if (xc_equal(word, ".ascii")) return xc_data(ctx, text, 1, 0);
     if (xc_equal(word, ".asciiz") || xc_equal(word, ".asciz") || xc_equal(word, ".string")) {
-        snprintf(buffer, sizeof(buffer), "%s, 0", text);
-        return xc_data(ctx, buffer, 1, 0);
+        char *parts[256];
+        const uint8_t zero = 0;
+        int count = xc_split(text, parts, 256);
+        if (count <= 0) return xc_error(ctx, "invalid data list (maximum 256 items per list)");
+        for (i = 0; i < (size_t)count; ++i)
+            if (!xc_data(ctx, parts[i], 1, 0) || !xc_append(ctx, &zero, 1)) return 0;
+        return 1;
     }
     if (xc_equal(word, ".space") || xc_equal(word, ".skip") || xc_equal(word, ".zero")) {
         char *parts[2];

@@ -199,8 +199,13 @@ order.
 | `arc600`, `arc601` | `0x00260000`, `0x00260001` | ARCompact |
 | `arc700`, `arc700-spfp`, `arc700-dpfp`, `arc700-quarkse`, `arc700-nps400` (`nps400`) | `0x00260002` + feature | ARCompact |
 | `arcem`, `arcem-dsp`, `arcem-spfp`, `arcem-dpfp`, `arcem-quarkse`, `arcem-fpuda`, `arcem-fpus`, `arcem-fpud`, `arcem-dsp-fpus`, `arcem-fpus-fpuda` | `0x00260003` + features | ARCv2 EM |
-| `archs`, `archs-dsp`, `archs-spfp`, `archs-dpfp`, `archs-quarkse`, `archs-fpuda`, `archs-fpus`, `archs-fpud` (FPUS+FPUD), `archs-dsp-fpud` | `0x00260004` + features | ARCv2 HS |
-| every name with `eb` after the core (`archseb`, `arc700eb-spfp`) | mode 1 | big-endian code and data |
+| `archs`, `archs-dsp`, `archs-spfp`, `archs-dpfp`, `archs-quarkse`, `archs-fpuda`, `archs-fpus`, `archs-fpud`, `archs-fpus-fpud` (FPUS+FPUD), `archs-dsp-fpud` | `0x00260004` + features | ARCv2 HS |
+| available base-core and single-feature `eb` variants (`archseb`, `arc700eb-spfp`) | mode 1 | big-endian code and data |
+
+`archs-fpud` selects FPUD alone (`0x00260404`); `archs-fpus-fpud`
+selects both FPUS and FPUD (`0x00260604`).
+The named combined-feature profiles have no `eb` aliases; use the numeric
+form below with mode 1 for big-endian combinations.
 
 Any other combination: `processor 0x00260000+core+features, MODE`.
 A statement is accepted when the processor's core, or one of its selected

@@ -37,8 +37,9 @@ without `$`: `$r0`..`$r15`, `$sp` (r14), `$pc` (r15, v0..v10 and common)
 or `$acr` (r15, v32); special registers by name (`$srp`, `$mof`,
 `$dcr1/mof`, either half of a slash name, `$ccs`, ...) or `$p0`..`$p15`;
 v32 support registers `$s0`..`$s15`. Immediates are plain numbers or
-expressions; `.` is the current address; branch operands are absolute
-targets (labels or numbers).
+expressions; standalone `.` is the current address, including inside
+parentheses and subexpressions. Names such as `.value` remain symbols.
+Branch operands are absolute targets (labels or numbers).
 
 One statement is what cdisasm decodes as one instruction, so an address
 prefix (v0..v10, common) is written inside the memory operand:

@@ -784,7 +784,7 @@ int xc_encode_ppc(xc_context *ctx, const xc_instruction *instruction)
     source.count = instruction->count;
     for (i = 0; i < source.count; ++i)
         if (!xp_copy(source.operand[i], instruction->operands[i])) return xc_error(ctx, "PPC operand exceeds 255 characters");
-    if (!strcmp(instruction->mnemonic, "sync") && source.count && source.count <= 2) {
+    if (xc_equal(instruction->mnemonic, "sync") && source.count && source.count <= 2) {
         if (!xc_eval(ctx, source.operand[0], &sync_l) || (source.count == 2 && !xc_eval(ctx, source.operand[1], &sync_sc))) return 0;
         sync_route = !sync_sc && (sync_l == 1 || sync_l == 2);
     }
@@ -836,7 +836,7 @@ int xc_encode_ppc(xc_context *ctx, const xc_instruction *instruction)
                             xc_context trial = *ctx;
                             xxasm_error error = {0};
                             xp_source canonical = source;
-                            if (!strcmp(instruction->mnemonic, "sync") && (!strcmp(input_name, "lwsync") || !strcmp(input_name, "ptesync"))) canonical.count = 0;
+                            if (sync_route) canonical.count = 0;
                             if ((!form->rc.slice_count && rc != form->rc.literal) || (!form->oe.slice_count && oe != form->oe.literal) ||
                                 (!form->aa.slice_count && aa != form->aa.literal) || (!form->lk.slice_count && lk != form->lk.literal))
                                 continue;

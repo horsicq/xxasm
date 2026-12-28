@@ -124,7 +124,7 @@ static int xm_sources(xc_context *ctx, const xc_instruction *insn, const cdisasm
             if (form->operand[i].kind == CDISASM_MOS65XX_OP_IMMEDIATE) {
                 if (*source[i] == '#') ++source[i];
                 else if (form->address_mode != CDISASM_MOS65XX_AM_TRANSFER) return 0;
-            } else if (source[i][0] && source[i][1] == ':') {
+            } else if (source[i][0] && source[i][0] != '\'' && source[i][1] == ':') {
                 int c = tolower((unsigned char)source[i][0]);
                 if ((c == 'z' ? 1 : c == 'a' ? 2 : 0) != form->operand[i].bytes) return 0;
                 source[i] += 2;
@@ -175,7 +175,7 @@ static int xm_sources(xc_context *ctx, const xc_instruction *insn, const cdisasm
         default: break;
     }
     p = xc_trim(p);
-    if (p[0] && p[1] == ':') {
+    if (p[0] && p[0] != '\'' && p[1] == ':') {
         int c = tolower((unsigned char)p[0]);
         if (c == 'z') *force = 1;
         else if (c == 'a') *force = 2;
@@ -190,7 +190,7 @@ static int xm_sources(xc_context *ctx, const xc_instruction *insn, const cdisasm
         (form->address_mode == CDISASM_MOS65XX_AM_DP || form->address_mode == CDISASM_MOS65XX_AM_DPX || form->address_mode == CDISASM_MOS65XX_AM_DPY)) return 0;
     if (!*force && xm_is816(ctx->processor) && form->operand[0].kind == CDISASM_MOS65XX_OP_MEMORY &&
         (form->address_mode == CDISASM_MOS65XX_AM_LONG || form->address_mode == CDISASM_MOS65XX_AM_LONGX)) return 0;
-    if (*p == '#' || *p == '[' || strchr(p, ',') || strchr(p, ']')) return 0;
+    if (*p == '#' || *p == '[' || xc_last_unquoted(p, ",]")) return 0;
     /* Parentheses in a plain memory operand denote indirect addressing, not
      * an arithmetic grouping that may accidentally select a shorter form. */
     if (*p == '(' && (form->address_mode == CDISASM_MOS65XX_AM_DP || form->address_mode == CDISASM_MOS65XX_AM_DPX ||

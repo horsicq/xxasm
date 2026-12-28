@@ -6,7 +6,8 @@ All 47 native assembler backend options are enabled by default. Set an
 including the `_xxasm_architectures` selection. The bundled cdisasm
 uses the same selection. Run `xxasm --list-processors` to see the profiles in
 your build. Assembly defaults to x86-32, then ARM A32, then the first enabled
-profile in that list.
+profile in that list. The listing includes the complete public processor catalog.
+Profiles without a catalog description show `(no description)`.
 
 
 A C11 assembler and command-line tool that outputs raw instruction bytes.

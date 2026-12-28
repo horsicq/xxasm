@@ -109,7 +109,7 @@ static unsigned xt_reg(const char *text)
 
 static int xt_number(xc_context *ctx, const char *text, uint64_t *value)
 {
-    if (!*text || *text == '#' || *text == '[' || strchr(text,']') || strchr(text,',')) return 0;
+    if (!*text || *text == '#' || *text == '[' || xc_last_unquoted(text,"],")) return 0;
     return xc_eval(ctx,text,value);
 }
 
@@ -118,7 +118,8 @@ static int xt_number(xc_context *ctx, const char *text, uint64_t *value)
 static int xt_index(xc_context *ctx, const cdisasm_m680x_form_operand *op,
                     const xt_source *source, unsigned *at, uint64_t *value, unsigned length)
 {
-    char storage[XT_TEXT], regtext[64], *offset, *base, *comma;
+    char storage[XT_TEXT], regtext[64], *offset, *base;
+    const char *comma;
     unsigned indirect = 0, pre = 0, reg, offset_reg, count = 0;
     int update = 0;
     size_t n;
@@ -131,9 +132,12 @@ static int xt_index(xc_context *ctx, const cdisasm_m680x_form_operand *op,
         offset[n-1] = 0;
         offset = xc_trim(offset+1);
         indirect = 1;
-        comma = strrchr(offset,',');
-        if (comma) { *comma = 0; base = xc_trim(comma+1); }
-        else base = NULL;
+        comma = xc_last_unquoted(offset,",");
+        if (comma) {
+            n = (size_t)(comma - offset);
+            offset[n] = 0;
+            base = xc_trim(offset+n+1);
+        } else base = NULL;
     } else {
         if (*at >= source->count) return 0;
         base = source->token[(*at)++];

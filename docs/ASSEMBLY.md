@@ -53,7 +53,7 @@ included when those tests and the x86 or ARM backend are enabled. Options:
 | `XXASM_INSTALL` | ON at top level | Install/export CMake package |
 | `XXASM_USE_EXTRA_OPCODES` | ON | Build the additional catalog-based instruction encoders |
 | `XXASM_ENABLE_<ARCH>` | ON | Build a native backend; see the complete CMake list linked above |
-| `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run installed documentation checks and backend package matrices |
+| `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run documentation and installation checks plus backend package matrices |
 | `XXASM_XXFCLIB_RUNTIME_ONLY` | ON | Compile original xxfclib runtime sources, avoiding unrelated format readers |
 | `XXASM_USE_SYSTEM_CDISASM` | OFF | Use installed cdisasm package |
 | `XXASM_USE_SYSTEM_XXFCLIB` | OFF | Use installed xxfclib package, if supplied |
@@ -106,6 +106,8 @@ An installed consumer uses `find_package(xxasm CONFIG REQUIRED)` and links
 `xxasm::xxasm`. Embedded cdisasm and the minimal xxfclib runtime are installed
 with their required headers and package dependencies.
 
+#### Verify installed packages
+
 The installed documentation includes every Markdown guide in `docs/`, with
 relative links to the build options and API sample preserved. To check a built
 package in a fresh temporary prefix (also in exported source trees):
@@ -130,6 +132,40 @@ linked library; a conflicting consumer definition produces a compile error.
 Extra ARM encoders require the sibling cdisasm revision containing
 `cdisasm_arm_validate_form` and `cdisasm_arm_validate_alias`; an older installed
 cdisasm package must be rebuilt from that source first.
+
+#### Linux shared installations
+
+The default Linux shared install does not embed a prefix-relative runtime
+library search path. For a non-system prefix, supply the directory selected
+by `CMAKE_INSTALL_LIBDIR` when starting the CLI. This example fixes that
+directory explicitly, so it also works on systems whose default is another
+`lib` layout. Run it from the xxasm source directory:
+
+```sh
+xxasm_prefix="$PWD/xxasm-shared"
+xxasm_libdir=lib64
+cmake -S . -B build-shared -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON -DXXASM_BUILD_TESTS=OFF \
+  -DCMAKE_INSTALL_LIBDIR="$xxasm_libdir"
+cmake --build build-shared --config Release
+cmake --install build-shared --config Release --prefix "$xxasm_prefix"
+env -i LD_LIBRARY_PATH="$xxasm_prefix/$xxasm_libdir" \
+  "$xxasm_prefix/bin/xxasm" --version
+```
+
+The last command starts with an empty environment and prints the xxasm
+version. Use the same `LD_LIBRARY_PATH` assignment for assembly commands.
+If the prefix is moved, update `xxasm_prefix`; if another relative libdir is
+configured, use that same value in `xxasm_libdir`. External shared dependencies
+installed elsewhere also need their directories in the loader's search path.
+
+With package tests enabled, `xxasm_shared_install` builds a minimal shared
+RISC-V variant and checks the Linux loader instructions with a nested libdir,
+a moved prefix, and a clean runtime environment. It skips on other platforms:
+
+```sh
+ctest --test-dir build -C Release -R "^xxasm_shared_install$" --output-on-failure
+```
 
 ## Source language
 
@@ -172,6 +208,8 @@ Expressions use unsigned 64-bit arithmetic with wrapping `+ - *`, unsigned `/ %`
 and logical `>>`, unary `+ - ~`, bitwise `& ^ |`, shifts and parentheses.
 Negative integer literals are supported. Integers may be decimal, `0x` hex,
 `0b` binary, `0o` octal, or NASM-style `1234h` / `101b`; underscores are allowed.
+A radix prefix requires at least one digit after it. Underscores alone are
+invalid. `0b` uses the binary suffix and means zero. `0b0` uses the binary prefix.
 An explicit `h` / `H` suffix selects hexadecimal even when the digits begin
 with `0b` / `0B`: `0BEEFh` is `0xBEEF`, while `0b101` remains binary.
 A plain literal with a leading zero (`010`, `-0953`) follows the processor's
@@ -383,7 +421,9 @@ to big-endian, as GNU and LLVM do (`mipsel`, `mips64r6el`). `endian big|little`
 switches byte order inside a source; it applies to instructions and to data
 directives. `isa standard|micromips|mips16|nanomips` switches the instruction
 encoding on the current processor. `processor CPU_ID, MODE[, REVISION[, ENCODING]]`
-takes numeric cdisasm values. `xxasm_options_set_processor()` accepts the same
+takes numeric cdisasm values and resets byte order to the corresponding
+profile's default; use `endian` afterwards to override it.
+`xxasm_options_set_processor()` accepts the same
 names, and `xxasm --list-processors` prints them. `family NAME[, NAME...]` and
 `nofamily NAME[, ...]` add or remove cdisasm vendor families on the current
 profile (for example `family loongson_ext` for Loongson `gslq`/`gssq`).
@@ -391,7 +431,9 @@ profile (for example `family loongson_ext` for Loongson `gslq`/`gssq`).
 GNU `as` spellings accepted on MIPS:
 
 - Data and layout: `.byte`, `.half`, `.word`, `.dword`, `.ascii`, `.asciiz`,
-  `.space`, `.align n` (2^n bytes), `.p2align`, `.balign`, `.org`.
+  `.asciz`, `.string`, `.space`, `.align n` (2^n bytes), `.p2align`, `.balign`, `.org`.
+  `.asciiz`, `.asciz`, and `.string` append a zero after each string in a
+  comma-separated list, including empty strings; `.ascii` adds no terminators.
 - Symbols: `.set sym, value`, `.equ sym, value`, `.equiv`, `sym = value`.
   Section and symbol directives (`.text`, `.data`, `.globl`, `.type`, `.size`,
   `.ent`, `.end`, `.frame`, `.mask`, ...) are accepted and ignored.

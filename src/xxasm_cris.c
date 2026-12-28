@@ -121,7 +121,6 @@ static int xr_value(xc_context *ctx, const char *text, int64_t *value, bool *unr
     xr_copy(t, sizeof(t), text);
     xc_trim(t);
     if (!t[0] || t[0] == '[' || xr_any_register(ctx, t)) return 0;
-    if (t[0] == '.' && !(isalnum((unsigned char)t[1]) || t[1] == '_' || t[1] == '.')) t[0] = '$';
     ctx->unresolved = false;
     if (!xc_eval(ctx, t, &v)) {
         ctx->unresolved = saved || ctx->unresolved;

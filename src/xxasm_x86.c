@@ -52,8 +52,9 @@ static bool xhex_imm32_pattern(const char *source, uint64_t value)
     if (*p == '+') ++p;
     if (p[0] != '0' || (p[1] != 'x' && p[1] != 'X')) return false;
     p += 2;
+    while (*p == '_') ++p;
     if (!isxdigit((unsigned char)*p)) return false;
-    while (isxdigit((unsigned char)*p)) ++p;
+    while (isxdigit((unsigned char)*p) || *p == '_') ++p;
     while (isspace((unsigned char)*p)) ++p;
     return *p == '\0';
 }
