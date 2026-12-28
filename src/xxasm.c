@@ -997,7 +997,17 @@ static int xc_data(xc_context *ctx, char *text, unsigned width, unsigned depth)
             char *inner, *copy;
             size_t length;
             *dup = 0;
-            if (!xc_eval(ctx, xc_trim(item), &repeat)) return 0;
+            {
+                bool saved = ctx->unresolved, count_unresolved;
+                int ok;
+                ctx->unresolved = false;
+                ok = xc_eval(ctx, xc_trim(item), &repeat);
+                count_unresolved = ctx->unresolved;
+                ctx->unresolved = saved || count_unresolved;
+                if (!ok) return 0;
+                /* A provisional count can wrap (forward_count - 1). */
+                if (!ctx->final && count_unresolved) repeat = 0;
+            }
             inner = xc_trim(dup + 3);
             length = strlen(inner);
             if (length < 2 || *inner != '(' || inner[length - 1] != ')') return xc_error(ctx, "dup requires '(data list)'");

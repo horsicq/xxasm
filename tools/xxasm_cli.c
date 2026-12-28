@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <ctype.h>
 
 static void usage(void)
 {
@@ -67,11 +68,18 @@ int main(int argc, char **argv)
             if (++index == argc || !processor(argv[index], &options)) goto arguments;
         } else if (!strcmp(arg, "--org")) {
             char *end;
+            const char *address;
+            int base;
             unsigned long long value;
-            if (++index == argc || argv[index][0] == '-') goto arguments;
+            if (++index == argc) goto arguments;
+            address = argv[index];
+            while (isspace((unsigned char)*address)) ++address;
+            if (*address == '+') ++address;
+            if (*address < '0' || *address > '9') goto arguments;
+            base = address[0] == '0' && (address[1] == 'x' || address[1] == 'X') ? 16 : 10;
             errno = 0;
-            value = strtoull(argv[index], &end, 0);
-            if (errno || end == argv[index] || *end) goto arguments;
+            value = strtoull(address, &end, base);
+            if (errno || end == address || *end || value > UINT64_MAX) goto arguments;
             options.origin = (uint64_t)value;
         } else if (!strcmp(arg, "--encoding")) {
             if (++index == argc) goto arguments;

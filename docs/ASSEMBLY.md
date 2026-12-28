@@ -2,8 +2,8 @@
 
 Commands and inline paths are relative to the project root.
 
-xxasm 0.8.0 is a pure C11 assembler library and command-line tool for flat instruction bytes
-(shellcode). Targets x86 in 16/32/64-bit mode, ARM A32, Thumb T32 and ARM64 A64,
+xxasm 0.9.0 is a pure C11 assembler library and command-line tool for flat instruction bytes
+(shellcode). Native targets include x86 in 16/32/64-bit mode, ARM A32, Thumb T32 and ARM64 A64,
 MIPS (MIPS I-V, MIPS32/MIPS64 Release 1-6, microMIPS, MIPS16e, nanoMIPS and
 the vendor extensions cdisasm decodes; see [MIPS](#mips)) and the Motorola 68000
 family (68000-68060, CPU32, 68881/68882, 68030/68040/68851 MMU), ColdFire
@@ -33,6 +33,12 @@ build/Release/xxasm.exe examples/x86.asm -o example.bin --hex
 For other C11 toolchains, select the appropriate CMake generator. There is no
 Qt, C++, Python, NASM, Keystone or external assembler runtime dependency.
 
+All 47 native backend options default to `ON`. Set an
+`XXASM_ENABLE_<ARCH>` option to `OFF` at configuration time to omit that
+backend, for example `-DXXASM_ENABLE_RISCV=OFF`. The complete option list and
+`_xxasm_architectures` selection are maintained in
+[CMakeLists.txt](../CMakeLists.txt).
+
 Targets are `xxasm::xxasm` and `xxasm_cli` (executable name `xxasm`).
 Regression targets require the development test sources; `xxasm_tests` is
 included when those tests and the x86 or ARM backend are enabled. Options:
@@ -46,15 +52,7 @@ included when those tests and the x86 or ARM backend are enabled. Options:
 | `XXASM_BUILD_CATALOG_TESTS` | OFF | Build the extended cdisasm catalog audit tool |
 | `XXASM_INSTALL` | ON at top level | Install/export CMake package |
 | `XXASM_USE_EXTRA_OPCODES` | ON | Build the additional catalog-based instruction encoders |
-| `XXASM_ENABLE_X86` | ON | Build the x86 encoder |
-| `XXASM_ENABLE_ARM` | ON | Build the ARM encoder |
-| `XXASM_ENABLE_MIPS` | ON | Build the MIPS encoder |
-| `XXASM_ENABLE_M68K` | ON | Build the Motorola 68000 encoder |
-| `XXASM_ENABLE_MOS65XX` | ON | Build the MOS 6502-family encoder |
-| `XXASM_ENABLE_Z80` | ON | Build the Z80-family encoder |
-| `XXASM_ENABLE_M680X` | ON | Build the Motorola 6800-family encoder |
-| `XXASM_ENABLE_PPC` | ON | Build the PowerPC encoder using cdisasm's public form table |
-| `XXASM_ENABLE_SPU` | ON | Build the separate SPU encoder using public cdisasm forms |
+| `XXASM_ENABLE_<ARCH>` | ON | Build a native backend; see the complete CMake list linked above |
 | `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run installed SPU feature/linkage/format matrices |
 | `XXASM_XXFCLIB_RUNTIME_ONLY` | ON | Compile original xxfclib runtime sources, avoiding unrelated format readers |
 | `XXASM_USE_SYSTEM_CDISASM` | OFF | Use installed cdisasm package |
