@@ -53,7 +53,7 @@ included when those tests and the x86 or ARM backend are enabled. Options:
 | `XXASM_INSTALL` | ON at top level | Install/export CMake package |
 | `XXASM_USE_EXTRA_OPCODES` | ON | Build the additional catalog-based instruction encoders |
 | `XXASM_ENABLE_<ARCH>` | ON | Build a native backend; see the complete CMake list linked above |
-| `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run installed SPU feature/linkage/format matrices |
+| `XXASM_BUILD_PACKAGE_TESTS` | ON at top level when development tests are present; OFF otherwise | Run installed documentation checks and backend package matrices |
 | `XXASM_XXFCLIB_RUNTIME_ONLY` | ON | Compile original xxfclib runtime sources, avoiding unrelated format readers |
 | `XXASM_USE_SYSTEM_CDISASM` | OFF | Use installed cdisasm package |
 | `XXASM_USE_SYSTEM_XXFCLIB` | OFF | Use installed xxfclib package, if supplied |
@@ -105,6 +105,21 @@ cmake --install build --config Release --prefix install
 An installed consumer uses `find_package(xxasm CONFIG REQUIRED)` and links
 `xxasm::xxasm`. Embedded cdisasm and the minimal xxfclib runtime are installed
 with their required headers and package dependencies.
+
+The installed documentation includes every Markdown guide in `docs/`, with
+relative links to the build options and API sample preserved. To check a built
+package in a fresh temporary prefix (also in exported source trees):
+
+```powershell
+cmake -S . -B build -DXXASM_BUILD_PACKAGE_TESTS=ON
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release -R "^xxasm_installed_docs$" --output-on-failure
+```
+
+This documentation check requires Python 3.6+ and is skipped when no compatible
+interpreter is available. It checks installed file targets, excluding six source-only PPC
+audit links whose evidence files are absent from the public checkout. Web URLs
+and fragment identifiers are not checked.
 
 `XXASM_USE_EXTRA_OPCODES` is also a public numeric C define (`0` or `1`) in
 `<xxasm/xxasm_config.h>`. CMake generates and installs the header with the

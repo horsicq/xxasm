@@ -35,7 +35,7 @@ option(XXASM_ENABLE_MOS65XX "Build the MOS 6502/65C02/65816 assembler backend" O
 option(XXASM_ENABLE_Z80 "Build the Intel 8080/8085, Z80/Z180 and SM83 assembler backend" ON)
 option(XXASM_ENABLE_M680X "Build the Motorola 6800/6805/6809/68HC11/CPU12 assembler backend" ON)
 option(XXASM_ENABLE_SPU "Build the separate SPU assembler backend (requires cdisasm SPU)" ON)
-option(XXASM_BUILD_PACKAGE_TESTS "Run installed SPU package variant tests" ${_xxasm_tests_default})
+option(XXASM_BUILD_PACKAGE_TESTS "Run installed xxasm package checks" ${_xxasm_tests_default})
 option(XXASM_USE_SYSTEM_CDISASM "Find an installed cdisasm package" OFF)
 option(XXASM_USE_SYSTEM_XXFCLIB "Find an installed xxfclib package" OFF)
 option(XXASM_XXFCLIB_RUNTIME_ONLY
@@ -1526,8 +1526,12 @@ endif()
 if(XXASM_INSTALL)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md CHANGELOG.md
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
-    install(FILES docs/coverage.md docs/mips_coverage.md docs/mips_gnu_coverage.md docs/m68k_coverage.md docs/m68k_coldfire_coverage.md docs/ppc_coverage.md docs/spu.md docs/mos65xx.md docs/z80.md docs/m680x.md docs/retro_coverage.md docs/vbpcode.md docs/vbapcode.md docs/xlm.md docs/ifr.md docs/fcode.md docs/aml.md docs/zmachine.md docs/truetype.md docs/tcl.md docs/spirv.md docs/spidermonkey.md docs/sbpf.md docs/pickle.md docs/neko.md docs/move.md docs/luau.md docs/llvmbc.md docs/lingo.md docs/jsc.md docs/javacard.md docs/hashlink.md docs/harbour.md docs/glulx.md docs/gamemaker.md docs/fas.md docs/elc.md docs/dart.md docs/cff.md docs/cbpf.md docs/btcscript.md docs/angelscript.md docs/amx.md docs/ia64.md
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs")
+    # Keep every published guide, including new backend coverage documents.
+    install(DIRECTORY docs/
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/docs"
+        FILES_MATCHING PATTERN "*.md")
+    install(FILES CMakeLists.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm")
+    install(FILES samples/assemble_file.c DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/samples")
     install(FILES src/xxasm_x86_extra_manifest.json
         src/xxasm_arm_extra_sysregs.json tools/arm_extra_coverage.json
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xxasm/catalogs")
@@ -1590,4 +1594,19 @@ if(XXASM_BUILD_TESTS AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
         "-DGENERATOR=${CMAKE_GENERATOR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_ia64_package.cmake")
     set_tests_properties(xxasm_ia64_package PROPERTIES LABELS "ia64;package" TIMEOUT 1200 RUN_SERIAL TRUE)
+endif()
+
+# This package check also works in exported trees without the development suite.
+if(XXASM_INSTALL AND XXASM_BUILD_PACKAGE_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 3.6 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        enable_testing()
+        add_test(NAME xxasm_installed_docs
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/test_installed_docs.py"
+                "${CMAKE_CURRENT_BINARY_DIR}" --config "$<CONFIG>" --cmake "${CMAKE_COMMAND}")
+        set_tests_properties(xxasm_installed_docs PROPERTIES
+            LABELS "package;install;docs" RUN_SERIAL TRUE TIMEOUT 360)
+    else()
+        message(STATUS "Skipping xxasm_installed_docs: Python 3.6+ interpreter not found")
+    endif()
 endif()
