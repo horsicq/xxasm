@@ -36,6 +36,7 @@ struct xc_context {
     uint32_t variant;            /* MIPS instruction encoding. */
     bool big_endian;             /* MIPS/PPC byte order for instructions and data. */
     uint32_t mips_last_flags;    /* Flags of the previous MIPS instruction (delay slots). */
+    unsigned thumb_it;
     bool ia64_previous_stop;
     bool ia64_explicit;
     bool ia64_dependency_error;
@@ -232,6 +233,7 @@ const char *xc_last_unquoted(const char *text, const char *delimiters);
 /* Range checks should be deferred while !ctx->final for unresolved layout. */
 int xc_x86_decode_flags(const xc_context *ctx, cdisasm_decode_flags *flags);
 int xc_encode_x86(xc_context *ctx, const xc_instruction *instruction);
+int xc_thumb_predicate(xc_context *ctx, xc_instruction *instruction);
 int xc_encode_arm(xc_context *ctx, const xc_instruction *instruction);
 /* Optional native catalog encoders: 1 success, -1 no matching form,
  * 0 malformed input/error. A -1 result must not leave an error behind. */

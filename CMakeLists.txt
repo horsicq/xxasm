@@ -514,6 +514,16 @@ if(XXASM_BUILD_CLI)
         OUTPUT_NAME xxasm ARCHIVE_OUTPUT_NAME xxasm_cli
         C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
     target_link_libraries(xxasm_cli PRIVATE xxasm::xxasm)
+    if(_xxasm_top_level AND XXASM_ENABLE_ARM)
+        include(CTest)
+        if(BUILD_TESTING)
+            find_package(Python3 QUIET COMPONENTS Interpreter)
+            if(Python3_Interpreter_FOUND)
+                add_test(NAME xxasm_arm_cli COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/regression/arm_cli.py" "$<TARGET_FILE:xxasm_cli>" "${XXASM_USE_EXTRA_OPCODES}")
+            endif()
+        endif()
+    endif()
 endif()
 
 if(XXASM_BUILD_SAMPLES)

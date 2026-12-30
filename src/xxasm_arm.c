@@ -258,6 +258,58 @@ static int arm_register_list(xc_context *ctx, const char *operand, uint32_t *mas
     return 1;
 }
 
+/* ITSTATE[7:4] is the condition of the current slot. Bits [4:0]
+ * shift together after each instruction, including wide instructions. */
+int xc_thumb_predicate(xc_context *ctx, xc_instruction *ins)
+{
+    char *name = ins->mnemonic;
+    const size_t n = strcspn(name, ".");
+    if (n >= 2 && tolower((unsigned char)name[0]) == 'i' && tolower((unsigned char)name[1]) == 't') {
+        unsigned mask;
+        int cond;
+        if (ctx->thumb_it) return xc_error(ctx, "nested Thumb IT block");
+        if (ins->width == 2 || n > 5 || name[n] || ins->count != 1 || (cond = arm_condition(ins->operands[0])) < 0)
+            return xc_error(ctx, "IT requires one condition and up to four slots");
+        mask = 1u << (5 - n);
+        for (size_t i = 2; i < n; ++i) {
+            const int c = tolower((unsigned char)name[i]);
+            if ((c != 't' && c != 'e') || (cond == 14 && c == 'e')) return xc_error(ctx, "invalid Thumb IT mask");
+            mask |= (unsigned)((cond & 1) ^ (c == 'e')) << (5 - i);
+        }
+        ctx->thumb_it = (unsigned)cond << 4 | mask;
+        return xc_emit(ctx, 0xbf00u | ctx->thumb_it, 2);
+    }
+    if (ctx->thumb_it) {
+        char suffix[3] = {0};
+        const int expected = (int)(ctx->thumb_it >> 4);
+        size_t base = n;
+        if (n > 2) {
+            suffix[0] = name[n - 2];
+            suffix[1] = name[n - 1];
+        }
+        if (expected != 14 || xc_equal(suffix, "al")) {
+            if (arm_condition(suffix) != expected) return xc_error(ctx, "Thumb condition does not match IT block");
+            base -= 2;
+            memmove(name + base, name + n, strlen(name + n) + 1);
+        }
+        if (xc_equal(name, "cbz") || xc_equal(name, "cbnz") || xc_equal(name, "cps") ||
+            xc_equal(name, "cpsid") || xc_equal(name, "cpsie") || xc_equal(name, "setend") || xc_equal(name, "it"))
+            return xc_error(ctx, "instruction is not permitted in an IT block");
+        if ((ctx->thumb_it & 7u) && ((xc_equal(name, "pop") && ins->count == 1) ||
+            ((xc_equal(name, "ldm") || xc_equal(name, "ldmia") || xc_equal(name, "ldmdb")) && ins->count == 2))) {
+            uint32_t registers;
+            if (!arm_register_list(ctx, ins->operands[ins->count - 1], &registers)) return 0;
+            if (registers & 0x8000u) return xc_error(ctx, "loading PC must end its IT block");
+        }
+        if ((ctx->thumb_it & 7u) && (xc_equal(name, "b") || xc_equal(name, "bx") || xc_equal(name, "bl") ||
+            xc_equal(name, "blx") || xc_equal(name, "tbb") || xc_equal(name, "tbh") ||
+            (ins->count && (xc_equal(ins->operands[0], "pc") || xc_equal(ins->operands[0], "r15")) &&
+             (xc_equal(name, "mov") || xc_equal(name, "add") || xc_equal(name, "ldr")))))
+            return xc_error(ctx, "a branch must end its IT block");
+    }
+    return -1;
+}
+
 static int arm_delta(xc_context *ctx, const char *text, unsigned bias, int64_t *delta)
 {
     uint64_t target;
@@ -671,7 +723,7 @@ static int arm_thumb_branch(xc_context *ctx, const xc_instruction *ins, const ch
     int64_t delta;
     uint32_t v, first, second, s, i1, i2, j1, j2;
     if (!arm_count(ctx, ins, 1) || !arm_delta(ctx, ins->operands[0], 4, &delta)) return 0;
-    if (link && cond != 14) return xc_error(ctx, "conditional Thumb BL requires an IT block, which is unsupported");
+    if (link && cond != 14) return xc_error(ctx, "conditional Thumb BL requires an IT block");
     wide = link || ins->width == 2 || (ins->width == 0 && ctx->encoding == XXASM_ENCODING_LONGEST);
     if (!wide && ins->width != 1 && !ctx->unresolved) {
         int64_t limit = cond == 14 ? 2048 : 256;
@@ -705,6 +757,8 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
 {
     int wide = ins->width == 2 || (ins->width == 0 && ctx->encoding == XXASM_ENCODING_LONGEST);
     int narrow = ins->width == 1;
+    /* Short data-processing encodings implicitly set flags only outside IT. */
+    const int short_flags = ctx->thumb_it ? !flags : flags;
     arm_reg rd, rn, rm;
     uint64_t value;
     uint32_t imm = 0, first, second, mask;
@@ -712,7 +766,7 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
         if (flags) return xc_error(ctx, "branch does not accept an S suffix");
         return arm_thumb_branch(ctx, ins, name, cond);
     }
-    if (cond != 14) return xc_error(ctx, "conditional Thumb instructions require an IT block, which is unsupported");
+    if (cond != 14) return xc_error(ctx, "conditional Thumb instructions require an IT block");
     if (!strcmp(name, "yield") || !strcmp(name, "wfe") || !strcmp(name, "wfi") || !strcmp(name, "sev")) {
         unsigned hint = !strcmp(name, "yield") ? 1u : !strcmp(name, "wfe") ? 2u : !strcmp(name, "wfi") ? 3u : 4u;
         if (!arm_count(ctx, ins, 0) || flags) return 0;
@@ -893,9 +947,12 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
     }
     if (!strcmp(name, "mul") && !flags) {
         if (ins->count != 2 && ins->count != 3) return xc_error(ctx, "mul requires two or three registers");
-        if (narrow || !arm_register(ins->operands[0], 0, &rd) || !arm_register(ins->operands[1], 0, &rn) ||
+        if (!arm_register(ins->operands[0], 0, &rd) || !arm_register(ins->operands[1], 0, &rn) ||
             !arm_register(ins->operands[ins->count == 2 ? 0 : 2], 0, &rm) || rd.n == 13 || rn.n == 13 || rm.n == 13 || rd.n == 15 || rn.n == 15 || rm.n == 15)
             return xc_error(ctx, "Thumb mul requires r0-r12/r14 and a 32-bit encoding");
+        if (!wide && ctx->thumb_it && rd.n < 8 && rn.n < 8 && rm.n < 8 && (rd.n == rn.n || rd.n == rm.n))
+            return xc_emit(ctx, 0x4340u | ((rd.n == rn.n ? rm.n : rn.n) << 3) | rd.n, 2);
+        if (narrow) return xc_error(ctx, "operands do not fit narrow Thumb multiply");
         return arm_thumb_word(ctx, 0xfb00 | rn.n, 0xf000 | (rd.n << 8) | rm.n);
     }
     if (!strcmp(name, "lsl") || !strcmp(name, "lsr") || !strcmp(name, "asr") || !strcmp(name, "ror") || !strcmp(name, "rrx")) {
@@ -909,7 +966,7 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
         amount_index = ins->count - 1;
         if (!rrx && arm_register(ins->operands[amount_index], 0, &rm)) {
             if (rm.n == 13 || rm.n == 15) return xc_error(ctx, "invalid Thumb shift control register");
-            if (!wide && flags && rd.n < 8 && rm.n < 8 && rd.n == rn.n) {
+            if (!wide && short_flags && rd.n < 8 && rm.n < 8 && rd.n == rn.n) {
                 static const unsigned opcodes[] = {0x4080, 0x40c0, 0x4100, 0x41c0};
                 return xc_emit(ctx, opcodes[kind] | (rm.n << 3) | rd.n, 2);
             }
@@ -922,7 +979,7 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
             if (ctx->final && ((kind == 0 && value > 31) || ((kind == 1 || kind == 2) && (!value || value > 32)) || (kind == 3 && (!value || value > 31))))
                 return xc_error(ctx, "invalid Thumb shift amount");
         }
-        if (!wide && flags && kind < 3 && rd.n < 8 && rn.n < 8) return xc_emit(ctx, (kind << 11) | (((uint32_t)value & 31) << 6) | (rn.n << 3) | rd.n, 2);
+        if (!wide && short_flags && kind < 3 && rd.n < 8 && rn.n < 8) return xc_emit(ctx, (kind << 11) | (((uint32_t)value & 31) << 6) | (rn.n << 3) | rd.n, 2);
         if (narrow) return xc_error(ctx, "shift has no matching 16-bit form with the requested flag effects");
         return arm_thumb_word(ctx, flags ? 0xea5f : 0xea4f, (((uint32_t)value & 28) << 10) | (rd.n << 8) | (((uint32_t)value & 3) << 6) | (kind << 4) | rn.n);
     }
@@ -1123,7 +1180,7 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
                 if (rd.n == 15 && rm.n == 15) return xc_error(ctx, "mov pc,pc is unpredictable in Thumb");
                 return xc_emit(ctx, 0x4600 | ((rd.n & 8) << 4) | (rm.n << 3) | (rd.n & 7), 2);
             }
-            if (!wide && ins->count == 2 && flags && rd.n < 8 && rm.n < 8) {
+            if (!wide && ins->count == 2 && short_flags && rd.n < 8 && rm.n < 8) {
                 if (!invert) return xc_emit(ctx, (rm.n << 3) | rd.n, 2);
                 return xc_emit(ctx, 0x43c0 | (rm.n << 3) | rd.n, 2);
             }
@@ -1134,7 +1191,7 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
         }
         if (ins->count != 2) return xc_error(ctx, "unexpected shift after immediate");
         if (!arm_eval(ctx, ins->operands[1], &value)) return 0;
-        if (!wide && !invert && flags && rd.n < 8 && value <= 255) return xc_emit(ctx, 0x2000 | (rd.n << 8) | (uint32_t)value, 2);
+        if (!wide && !invert && short_flags && rd.n < 8 && value <= 255) return xc_emit(ctx, 0x2000 | (rd.n << 8) | (uint32_t)value, 2);
         if (narrow || rd.n >= 13) return xc_error(ctx, "immediate mov/mvn requires a 32-bit Thumb encoding for these operands");
         fits = arm_u32(value) && thumb_imm12((uint32_t)value, &imm);
         if (!fits && !invert && !flags && value <= 65535) {
@@ -1178,15 +1235,15 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
             if (!wide && ins->count == operand + 1) {
                 if (cmp) return xc_emit(ctx, (rn.n < 8 && rm.n < 8 ? 0x4280u | (rm.n << 3) | rn.n : 0x4500u | ((rn.n & 8) << 4) | (rm.n << 3) | (rn.n & 7)), 2);
                 if ((cmn || tst) && rn.n < 8 && rm.n < 8) return xc_emit(ctx, (cmn ? 0x42c0u : 0x4200u) | (rm.n << 3) | rn.n, 2);
-                if ((add || sub) && flags && rd.n < 8 && rn.n < 8 && rm.n < 8) return xc_emit(ctx, (sub ? 0x1a00u : 0x1800u) | (rm.n << 6) | (rn.n << 3) | rd.n, 2);
+                if ((add || sub) && short_flags && rd.n < 8 && rn.n < 8 && rm.n < 8) return xc_emit(ctx, (sub ? 0x1a00u : 0x1800u) | (rm.n << 6) | (rn.n << 3) | rd.n, 2);
                 if (add && !flags && (rd.n == rn.n || rd.n == rm.n)) {
                     unsigned other = rd.n == rn.n ? rm.n : rn.n;
                     /* ADD is commutative, so the high-register 16-bit form
                      * also covers ADD Rd, Rn, Rd. */
                     return xc_emit(ctx, 0x4400 | ((rd.n & 8) << 4) | (other << 3) | (rd.n & 7), 2);
                 }
-                if ((adc || sbc) && rd.n == rn.n && rd.n < 8 && rm.n < 8) return xc_emit(ctx, (adc ? 0x4140u : 0x4180u) | (rm.n << 3) | rd.n, 2);
-                if (!add && !sub && !adc && !sbc && !rsb && !orn && flags && rd.n == rn.n && rd.n < 8 && rm.n < 8) {
+                if ((adc || sbc) && short_flags && rd.n == rn.n && rd.n < 8 && rm.n < 8) return xc_emit(ctx, (adc ? 0x4140u : 0x4180u) | (rm.n << 3) | rd.n, 2);
+                if (!add && !sub && !adc && !sbc && !rsb && !orn && short_flags && rd.n == rn.n && rd.n < 8 && rm.n < 8) {
                     unsigned operation = !strcmp(name, "and") ? 0 : !strcmp(name, "eor") ? 1 : !strcmp(name, "orr") ? 12 : 14;
                     return xc_emit(ctx, 0x4000 | (operation << 6) | (rm.n << 3) | rd.n, 2);
                 }
@@ -1218,9 +1275,11 @@ static int arm_thumb(xc_context *ctx, const xc_instruction *ins, const char *nam
             return arm_thumb_word(ctx, 0xf3deu, 0x8f00u | ((uint32_t)value & 255u));
         }
         if (!wide) {
-            if (rsb && value == 0 && rd.n < 8 && rn.n < 8) return xc_emit(ctx, 0x4240u | (rn.n << 3) | rd.n, 2);
+            if (rsb && short_flags && value == 0 && rd.n < 8 && rn.n < 8) return xc_emit(ctx, 0x4240u | (rn.n << 3) | rd.n, 2);
             if (cmp && rn.n < 8 && value <= 255) return xc_emit(ctx, 0x2800 | (rn.n << 8) | (uint32_t)value, 2);
-            if ((add || sub) && flags && rd.n < 8 && rn.n < 8) {
+            if ((add || sub) && short_flags && rd.n < 8 && rn.n < 8) {
+                if (ctx->thumb_it && ins->count == 2 && value <= 255)
+                    return xc_emit(ctx, (sub ? 0x3800u : 0x3000u) | (rd.n << 8) | (uint32_t)value, 2);
                 if (value <= 7) return xc_emit(ctx, (sub ? 0x1e00u : 0x1c00u) | ((uint32_t)value << 6) | (rn.n << 3) | rd.n, 2);
                 if (rd.n == rn.n && value <= 255) return xc_emit(ctx, (sub ? 0x3800u : 0x3000u) | (rd.n << 8) | (uint32_t)value, 2);
             }
@@ -1467,6 +1526,17 @@ static int arm_a64(xc_context *ctx, const xc_instruction *ins)
             return xc_error(ctx, "sign extension requires a W source and a W or X destination");
         word = (rd.bits == 64 ? UINT32_C(0x93400000) : UINT32_C(0x13000000)) | (top_bit << 10) | (rn.n << 5) | rd.n;
         return xc_emit(ctx, word, 4);
+    }
+    if (xc_equal(name, "lsl") && ins->count == 3 && !arm_register(ins->operands[2], 1, &rm)) {
+        if (!arm_register(ins->operands[0], 1, &rd) || !arm_register(ins->operands[1], 1, &rn) || rd.sp || rn.sp || rd.bits != rn.bits)
+            return xc_error(ctx, "LSL requires matching W or X registers");
+        if (!arm_eval(ctx, ins->operands[2], &value)) return 0;
+        if (ctx->final && value >= rd.bits) return xc_error(ctx, "LSL amount exceeds register width");
+        /* UBFM with a right rotation and a mask ending at width - shift - 1. */
+        const unsigned mask = rd.bits - 1u;
+        const unsigned shift = (unsigned)value & mask;
+        word = rd.bits == 64 ? UINT32_C(0xd3400000) : UINT32_C(0x53000000);
+        return xc_emit(ctx, word | (((0u - shift) & mask) << 16) | ((mask - shift) << 10) | (rn.n << 5) | rd.n, 4);
     }
     if (xc_equal(name, "sbfm") || xc_equal(name, "ubfm") || xc_equal(name, "sbfiz") || xc_equal(name, "ubfiz") || xc_equal(name, "sbfx") || xc_equal(name, "ubfx")) {
         uint64_t first_imm, second_imm;

@@ -349,12 +349,154 @@ static int xc_as_memory(xc_context *ctx, const xc_instruction *ins)
     return xc_as_emit(ctx, word);
 }
 
+/* FMOV expands imm8 to sign * (16 + fraction) * 2^(exponent - 7).
+ * Compare normalized decimals exactly without depending on the host locale. */
+static int xc_as_float_constant(xc_context *ctx, const xc_instruction *ins)
+{
+    xc_as_register rd;
+    xc_decimal_number value;
+    size_t end;
+    const char *text;
+    unsigned imm, type;
+    if (!xc_equal(ins->mnemonic, "fmov") || ins->count != 2 || !xc_as_register_parse(ins->operands[0], &rd) ||
+        rd.kind != 'v' || rd.width < 16 || rd.width > 64) return -1;
+    text = ins->operands[1];
+    if (*text == '#') ++text;
+    while (isspace((unsigned char)*text)) ++text;
+    if (!xc_decimal_parse(text, 0, &value, &end) || text[end]) return -1;
+    type = rd.width == 16 ? 3u : rd.width == 64;
+    if (!value.coefficient)
+        return xc_as_emit(ctx, (rd.width == 64 ? UINT32_C(0x9e6703e0) : rd.width == 32 ? UINT32_C(0x1e2703e0) : UINT32_C(0x1ee703e0)) | rd.code);
+    for (imm = 0; imm < 128; ++imm) {
+        uint64_t coefficient = (UINT64_C(78125) * (16u + (imm & 15u))) << ((imm >> 4) ^ 4u);
+        int power = -7;
+        while (coefficient % 10 == 0) { coefficient /= 10; ++power; }
+        if (value.coefficient == coefficient && value.power == power)
+            return xc_as_emit(ctx, UINT32_C(0x1e201000) | (type << 22) | ((imm | (value.negative ? 128u : 0u)) << 13) | rd.code);
+    }
+    return xc_error(ctx, "FMOV immediate is not representable");
+}
+
+static int xc_as_compare_float(xc_context *ctx, const xc_instruction *ins)
+{
+    xc_as_register a, b;
+    uint64_t nzcv, number;
+    unsigned cond, type;
+    const int signal = xc_equal(ins->mnemonic, "fccmpe");
+    if (!signal && !xc_equal(ins->mnemonic, "fccmp")) return -1;
+    if (ins->count != 4 || !xc_as_register_parse(ins->operands[0], &a) || !xc_as_register_parse(ins->operands[1], &b) ||
+        a.kind != 'v' || b.kind != 'v' || a.width != b.width || a.width < 16 || a.width > 64)
+        return xc_error(ctx, "FCCMP requires matching H, S or D registers, NZCV and condition");
+    if (!xc_as_eval(ctx, ins->operands[2], &nzcv)) return 0;
+    if (nzcv > 15 && !ctx->unresolved) return xc_error(ctx, "NZCV must fit four bits");
+    if (xc_equal(ins->operands[3], "al")) cond = 14;
+    else if (xc_equal(ins->operands[3], "nv")) cond = 15;
+    else if (!xc_as_condition(ins->operands[3], &cond)) {
+        if (!xc_as_eval(ctx, ins->operands[3], &number)) return 0;
+        if (number > 15 && !ctx->unresolved) return xc_error(ctx, "condition must fit four bits");
+        cond = (unsigned)(number & 15);
+    }
+    type = a.width == 16 ? 3u : a.width == 64;
+    return xc_as_emit(ctx, UINT32_C(0x1e200400) | (type << 22) | (b.code << 16) | (cond << 12) |
+                           (a.code << 5) | ((unsigned)signal << 4) | (unsigned)(nzcv & 15));
+}
+
+static int xc_as_pair_exchange(xc_context *ctx, const xc_instruction *ins)
+{
+    const char *name = ins->mnemonic;
+    const int acquire = xc_equal(name, "caspa") || xc_equal(name, "caspal");
+    const int release = xc_equal(name, "caspl") || xc_equal(name, "caspal");
+    xc_as_register r[4], base;
+    char address[64], *inside, *comma;
+    size_t n;
+    uint64_t offset;
+    unsigned i;
+    if (!acquire && !release && !xc_equal(name, "casp")) return -1;
+    if (ins->count != 5) return xc_error(ctx, "CASP requires two pairs and a base address");
+    for (i = 0; i < 4; ++i) {
+        if (!xc_as_register_parse(ins->operands[i], &r[i]) || r[i].kind != 'g' || r[i].special == 1 ||
+            r[i].width != r[0].width || (r[i].code & 1u) != (i & 1u) || ((i & 1u) && r[i].code != r[i - 1].code + 1u))
+            return xc_error(ctx, "CASP pairs must be consecutive even/odd registers of the same width");
+    }
+    n = strlen(ins->operands[4]);
+    if (n < 3 || n >= sizeof(address) || ins->operands[4][0] != '[' || ins->operands[4][n - 1] != ']')
+        return xc_error(ctx, "CASP requires [Xn] or [SP]");
+    memcpy(address, ins->operands[4] + 1, n - 2);
+    address[n - 2] = 0;
+    inside = xc_trim(address);
+    comma = strchr(inside, ',');
+    if (comma) {
+        *comma++ = 0;
+        if (!xc_as_eval(ctx, comma, &offset)) return 0;
+        if (offset && !ctx->unresolved) return xc_error(ctx, "CASP does not allow an offset");
+    }
+    if (!xc_as_register_parse(inside, &base) || base.kind != 'g' || base.width != 64 || base.special == 2)
+        return xc_error(ctx, "CASP base must be X0..X30 or SP");
+    return xc_as_emit(ctx, UINT32_C(0x08207c00) | ((unsigned)(r[0].width == 64) << 30) | ((unsigned)acquire << 22) |
+                           (r[0].code << 16) | ((unsigned)release << 15) | (base.code << 5) | r[2].code);
+}
+
+static int xc_as_common_alias(xc_context *ctx, const xc_instruction *ins)
+{
+    const char *name = ins->mnemonic;
+    xc_as_register a, b;
+    uint64_t lsb, width;
+    if (ins->count == 3 && (xc_equal(name, "cmp") || xc_equal(name, "cmn"))) {
+        xc_instruction arithmetic = *ins;
+        if (!xc_as_register_parse(ins->operands[0], &a) || a.kind != 'g') return -1;
+        arithmetic.mnemonic = xc_equal(name, "cmp") ? "subs" : "adds";
+        arithmetic.operands[0] = a.width == 64 ? "xzr" : "wzr";
+        memcpy(arithmetic.operands + 1, ins->operands, 3 * sizeof(char *));
+        arithmetic.count = 4;
+        return xc_as_add_extended(ctx, &arithmetic);
+    }
+    if (xc_equal(name, "uxtb") || xc_equal(name, "uxth")) {
+        if (ins->count != 2 || !xc_as_register_parse(ins->operands[0], &a) || !xc_as_register_parse(ins->operands[1], &b) ||
+            a.kind != 'g' || b.kind != 'g' || b.width != 32 || a.special == 1 || b.special == 1)
+            return xc_error(ctx, "UXTB/UXTH requires a general destination and a W source");
+        return xc_as_emit(ctx, UINT32_C(0x53000000) | ((xc_equal(name, "uxtb") ? 7u : 15u) << 10) | (b.code << 5) | a.code);
+    }
+    if (xc_equal(name, "bfc")) {
+        if (ins->count != 3 || !xc_as_register_parse(ins->operands[0], &a) || a.kind != 'g' || a.special == 1)
+            return xc_error(ctx, "BFC requires a general register, start and width");
+        if (!xc_as_eval(ctx, ins->operands[1], &lsb) || !xc_as_eval(ctx, ins->operands[2], &width)) return 0;
+        if (!ctx->unresolved && (lsb >= a.width || !width || width > a.width - lsb))
+            return xc_error(ctx, "bit field must fit the register");
+        return xc_as_emit(ctx, (a.width == 64 ? UINT32_C(0xb34003e0) : UINT32_C(0x330003e0)) |
+                               (((unsigned)-lsb & (a.width - 1u)) << 16) | (((unsigned)(width - 1) & (a.width - 1u)) << 10) | a.code);
+    }
+    if ((xc_equal(name, "ic") || xc_equal(name, "dc")) && ins->count) {
+        static const struct { const char *operation; uint32_t word; } cache[] = {
+            {"ialluis", 0xd508711f}, {"iallu", 0xd508751f}, {"ivau", 0xd50b7520},
+            {"ivac", 0xd5087620}, {"isw", 0xd5087640}, {"csw", 0xd5087a40}, {"cisw", 0xd5087e40},
+            {"cvau", 0xd50b7b20}, {"cvac", 0xd50b7a20}, {"civac", 0xd50b7e20}, {"zva", 0xd50b7420},
+            {"cvap", 0xd50b7c20}, {"cvadp", 0xd50b7d20}
+        };
+        unsigned i;
+        for (i = 0; i < sizeof(cache) / sizeof(cache[0]); ++i) {
+            if ((i < 3) != xc_equal(name, "ic") || !xc_equal(cache[i].operation, ins->operands[0])) continue;
+            if (i < 2) {
+                if (ins->count != 1) return xc_error(ctx, "unexpected IC register");
+                return xc_as_emit(ctx, cache[i].word);
+            }
+            if (ins->count != 2 || !xc_as_register_parse(ins->operands[1], &a) || a.kind != 'g' || a.width != 64 || a.special == 1)
+                return xc_error(ctx, "cache maintenance requires an X register");
+            return xc_as_emit(ctx, cache[i].word | a.code);
+        }
+    }
+    return -1;
+}
+
 static int xc_arm_scalar_extra(xc_context *ctx, const xc_instruction *ins)
 {
     int result;
     uint64_t immediate;
     uint32_t word;
     if (ctx->mode != CDISASM_ARM_MODE_A64 || ins->width == 1) return -1;
+    result = xc_as_float_constant(ctx, ins); if (result != -1) return result;
+    result = xc_as_compare_float(ctx, ins); if (result != -1) return result;
+    result = xc_as_pair_exchange(ctx, ins); if (result != -1) return result;
+    result = xc_as_common_alias(ctx, ins); if (result != -1) return result;
     result = xc_as_add_extended(ctx, ins); if (result != -1) return result;
     result = xc_as_alias(ctx, ins); if (result != -1) return result;
     result = xc_as_table(ctx, ins); if (result != -1) return result;

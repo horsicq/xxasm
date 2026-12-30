@@ -165,6 +165,71 @@ static int xc_arm_native_word(xc_context *ctx, uint32_t word)
     return xc_emit(ctx,word,4);
 }
 
+static int xc_arm_list_reg(const char **at, char type, unsigned *index)
+{
+    const char *p = *at;
+    while (isspace((unsigned char)*p)) ++p;
+    if (tolower((unsigned char)*p) != type || !isdigit((unsigned char)p[1])) return 0;
+    ++p;
+    unsigned n = 0;
+    while (isdigit((unsigned char)*p)) {
+        n = n * 10u + (unsigned)(*p++ - '0');
+        if (n > (type == 'q' ? 15u : 31u)) return 0;
+    }
+    while (isspace((unsigned char)*p)) ++p;
+    *at = p;
+    *index = n;
+    return 1;
+}
+
+static int xc_arm_stack_list(xc_context *ctx, const xc_instruction *ins, unsigned cond, int pop)
+{
+    if (ins->count != 1 || ins->width == 1 || (ctx->mode == CDISASM_ARM_MODE_T32 && cond != 14u))
+        return xc_error(ctx, "expected a VFP register list");
+    const char *p = ins->operands[0];
+    if (*p++ != '{') return xc_error(ctx, "expected '{' before VFP register list");
+    while (isspace((unsigned char)*p)) ++p;
+    char type = (char)tolower((unsigned char)*p);
+    unsigned first, last;
+    if ((type != 's' && type != 'd') || !xc_arm_list_reg(&p, type, &first)) return xc_error(ctx, "expected S or D register");
+    last = first;
+    while (*p == ',' || *p == '-') {
+        int range = *p++ == '-';
+        unsigned next;
+        if (!xc_arm_list_reg(&p, type, &next) || next <= last || (!range && next != last + 1u))
+            return xc_error(ctx, "expected consecutive VFP registers");
+        last = next;
+    }
+    if (*p != '}' || p[1] || (type == 'd' && last - first >= 16u)) return xc_error(ctx, "invalid VFP register list");
+    unsigned vd = type == 'd' ? first : first >> 1;
+    unsigned high = type == 'd' ? first >> 4 : first & 1u;
+    unsigned count = (last - first + 1u) * (type == 'd' ? 2u : 1u);
+    uint32_t word = pop ? UINT32_C(0x0cbd0a00) : UINT32_C(0x0d2d0a00);
+    return xc_arm_native_word(ctx, (cond << 28) | word | (high << 22) | ((vd & 15u) << 12) | (type == 'd' ? 256u : 0u) | count);
+}
+
+static int xc_arm_native_vext(xc_context *ctx, const xc_instruction *ins)
+{
+    if (ins->count != 4 || ins->width == 1) return xc_error(ctx, "VEXT requires three vectors and an immediate");
+    char type = (char)tolower((unsigned char)ins->operands[0][0]);
+    unsigned regs[3];
+    for (unsigned i = 0; i < 3u; ++i) {
+        const char *text = ins->operands[i];
+        if ((type != 'q' && type != 'd') || !xc_arm_list_reg(&text, type, &regs[i]) || *text)
+            return xc_error(ctx, "VEXT requires matching D or Q registers");
+        if (type == 'q') regs[i] *= 2u;
+    }
+    const char *amount = ins->operands[3];
+    uint64_t value;
+    if (!xc_eval(ctx, amount + (*amount == '#'), &value)) return 0;
+    if (ctx->final && value >= (type == 'q' ? 16u : 8u)) return xc_error(ctx, "VEXT offset exceeds vector width");
+    uint32_t word = ctx->mode == CDISASM_ARM_MODE_T32 ? UINT32_C(0xefb00000) : UINT32_C(0xf2b00000);
+    word |= ((regs[0] & 15u) << 12) | ((regs[0] & 16u) << 18) | ((regs[1] & 15u) << 16) | ((regs[1] & 16u) << 3);
+    word |= (regs[2] & 15u) | ((regs[2] & 16u) << 1) | (type == 'q' ? 64u : 0u) | (((unsigned)value & 15u) << 8);
+    return xc_arm_native_word(ctx, word);
+}
+
+
 /* Returns -1 for a different spelling/form, 0 on a malformed recognized
  * instruction, and 1 after emitting one instruction. */
 static int xc_arm_native_vfp_barrier(xc_context *ctx, const xc_instruction *ins)
@@ -178,6 +243,14 @@ static int xc_arm_native_vfp_barrier(xc_context *ctx, const xc_instruction *ins)
     uint32_t word;
     if (ctx->mode == CDISASM_ARM_MODE_A64) return xc_arm_native_sve_copy(ctx,ins);
     if (ctx->mode != CDISASM_ARM_MODE_A32 && ctx->mode != CDISASM_ARM_MODE_T32) return -1;
+    if (xc_arm_native_vfp_condition(ins->mnemonic, "vpush", &condition)) return xc_arm_stack_list(ctx, ins, condition, 0);
+    if (xc_arm_native_vfp_condition(ins->mnemonic, "vpop", &condition)) return xc_arm_stack_list(ctx, ins, condition, 1);
+    if (xc_equal(ins->mnemonic, "vext.8")) return xc_arm_native_vext(ctx, ins);
+    if (xc_arm_native_vfp_condition(ins->mnemonic, "vmrs", &condition) && ins->count == 2 &&
+        xc_equal(ins->operands[0], "APSR_nzcv") && xc_equal(ins->operands[1], "fpscr")) {
+        if (ins->width == 1 || (ctx->mode == CDISASM_ARM_MODE_T32 && condition != 14u)) return xc_error(ctx, "invalid VMRS encoding");
+        return xc_arm_native_word(ctx, (condition << 28) | UINT32_C(0x0ef1fa10));
+    }
     if (xc_equal(ins->mnemonic,"dsb") || xc_equal(ins->mnemonic,"dmb")) {
         uint64_t option = 15;
         size_t index;

@@ -1287,6 +1287,11 @@ int xc_encode_arm_extra(xc_context *ctx, const xc_instruction *ins)
                 continue;
             memset(&state, 0, sizeof(state));
             if (!xc_arm_assign(&state, form->mask, form->value)) continue;
+            /* Indexed SDOT and UDOT always accumulate into 32-bit lanes.
+             * The operand recipe leaves size unbound for these two forms. */
+            if (form->mode == CDISASM_ARM_MODE_A64 && (form->form_id == 6252u || form->form_id == 6274u) &&
+                !xc_arm_assign(&state, UINT32_C(0x00c00000), UINT32_C(0x00800000)))
+                continue;
             {
                 size_t equation;
                 int consistent = 1;

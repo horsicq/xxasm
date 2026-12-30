@@ -3643,6 +3643,13 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
             instruction.operand_size || instruction.encoding_space || instruction.nd != -1 || instruction.nf || instruction.zu)
             return xc_error(ctx, "x86 encoding prefix used with ARM");
         if (ctx->final && (ctx->pc & (ctx->mode == CDISASM_ARM_MODE_T32 ? 1u : 3u))) return xc_error(ctx, "ARM instruction address is misaligned");
+        if (ctx->mode == CDISASM_ARM_MODE_T32) {
+            const int it = xc_thumb_predicate(ctx, &instruction);
+            if (it >= 0) {
+                if (!it || (ctx->final && !xc_verify_arm(ctx))) return 0;
+                return xc_append(ctx, ctx->bytes, ctx->size);
+            }
+        }
         trial.error = &trial_error;
         if (xc_encode_arm(&trial, &instruction)) {
             memcpy(ctx->bytes, trial.bytes, trial.size);
@@ -3662,6 +3669,8 @@ static int xc_statement(xc_context *ctx, char *text, const char *original_text)
 #endif
         }
         if (ctx->final && !ctx->catalog_verified && !xc_verify_arm(ctx)) return 0;
+        if (ctx->thumb_it)
+            ctx->thumb_it = (ctx->thumb_it & 7u) ? (ctx->thumb_it & 0xe0u) | ((ctx->thumb_it << 1) & 31u) : 0u;
         return xc_append(ctx, ctx->bytes, ctx->size);
     }
 #endif
@@ -3771,6 +3780,7 @@ static int xc_pass(xc_context *ctx, xc_program *program)
     program->org_seen = false;
     program->changed = false;
     xc_tic6x_reset(ctx);
+    ctx->thumb_it = 0;
     ctx->pc = program->origin;
     ctx->processor = program->options.processor;
     ctx->mode = program->options.mode;
@@ -3832,17 +3842,26 @@ static int xc_pass(xc_context *ctx, xc_program *program)
             continue;
         }
         if (!line->equ && *line->body) {
+            const unsigned it = ctx->thumb_it;
+            const uint32_t previous_mode = ctx->mode;
+            const cdisasm_cpu_id previous_cpu = ctx->processor;
             copy = xc_copy_n(line->body, strlen(line->body));
             if (!copy) return xc_error(ctx, "out of memory");
             if (!xc_statement(ctx, copy, line->body)) {
                 xx_mem_free(copy);
                 return 0;
             }
+            if (it && it == ctx->thumb_it && (begin != program->offset || ctx->mode != previous_mode || ctx->processor != previous_cpu)) {
+                xx_mem_free(copy);
+                return xc_error(ctx, "data or processor change inside Thumb IT block");
+            }
             xx_mem_free(copy);
         }
         if (program->offset - begin != line->size) program->changed = true;
         line->size = program->offset - begin;
     }
+    /* Preserve assembly of an isolated IT instruction for single-opcode users. */
+    if (ctx->thumb_it && program->offset != 2u) return xc_error(ctx, "incomplete Thumb IT block");
     if (ctx->hexagon_open && !xc_hexagon_finish(ctx)) return 0;
 #if XXASM_USE_LLVMBC
     if (!xc_llvmbc_finish(ctx)) return 0;
