@@ -283,6 +283,8 @@ int xc_thumb_predicate(xc_context *ctx, xc_instruction *ins)
         char suffix[3] = {0};
         const int expected = (int)(ctx->thumb_it >> 4);
         size_t base = n;
+        /* BKPT consumes a slot but is always unconditional. */
+        if (xc_equal(name, "bkpt")) return -1;
         if (n > 2) {
             suffix[0] = name[n - 2];
             suffix[1] = name[n - 1];
@@ -292,6 +294,8 @@ int xc_thumb_predicate(xc_context *ctx, xc_instruction *ins)
             base -= 2;
             memmove(name + base, name + n, strlen(name + n) + 1);
         }
+        if (xc_equal(name, "bkpt")) return xc_error(ctx, "BKPT cannot have a condition");
+        if (xc_equal(name, "muls")) return xc_error(ctx, "Thumb MULS cannot set flags in an IT block");
         if (xc_equal(name, "cbz") || xc_equal(name, "cbnz") || xc_equal(name, "cps") ||
             xc_equal(name, "cpsid") || xc_equal(name, "cpsie") || xc_equal(name, "setend") || xc_equal(name, "it"))
             return xc_error(ctx, "instruction is not permitted in an IT block");

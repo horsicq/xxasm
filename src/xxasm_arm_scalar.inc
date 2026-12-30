@@ -365,8 +365,12 @@ static int xc_as_float_constant(xc_context *ctx, const xc_instruction *ins)
     while (isspace((unsigned char)*text)) ++text;
     if (!xc_decimal_parse(text, 0, &value, &end) || text[end]) return -1;
     type = rd.width == 16 ? 3u : rd.width == 64;
-    if (!value.coefficient)
+    if (!value.coefficient) {
+        /* Decimal comparison normalizes both zeros. The zero register
+         * can only produce positive zero, so check the original sign. */
+        if (*text == '-') return xc_error(ctx, "FMOV immediate is not representable");
         return xc_as_emit(ctx, (rd.width == 64 ? UINT32_C(0x9e6703e0) : rd.width == 32 ? UINT32_C(0x1e2703e0) : UINT32_C(0x1ee703e0)) | rd.code);
+    }
     for (imm = 0; imm < 128; ++imm) {
         uint64_t coefficient = (UINT64_C(78125) * (16u + (imm & 15u))) << ((imm >> 4) ^ 4u);
         int power = -7;
